@@ -21,7 +21,7 @@ database and starts the containers. Docker Compose is not used.
 | `ui` VM | `192.168.56.14` + static public IP | e2-micro | 80, 443 | Nginx with TLS (Let's Encrypt), the static UI, proxies `/api/` to History |
 | `tf-weather-db` Cloud SQL | private IP from the peering range | PostgreSQL 18, `db-f1-micro` | 5432 | Weather data, jobs, PGMQ queues, preferences; created only when `app.database` is `cloudsql` |
 
-The site is public at `https://app.weather-lab.pp.ua` (`app.public.domain`)
+The site is public at `https://app.weather-lab.pp.ua` (`site.domain`)
 and is served by `ui`. Bastion is the separate entry point for administration
 over SSH. The other VMs have no public addresses and reach the internet
 through Bastion. Cloud SQL has no public address at all.
@@ -115,16 +115,16 @@ Nothing secret or personal is kept in the repository.
 
 | Where | Content |
 | --- | --- |
-| `~/.config/weather-forecast/deployment.json` | all non-secret settings: project name and prefix, bootstrap (APIs, Terraform service account roles, state prefix), networks, subnets, firewall rules, service accounts, secret names and their readers, VMs, Cloud SQL, application settings, SSH users and public keys |
-| `~/.config/weather-forecast/local.env` (mode `600`) | `PROJECT_ID`, `BILLING_ACCOUNT`, `GOOGLE_APPLICATION_CREDENTIALS` (path to the Terraform key), `WEATHER_SSH_KEY`, `WEATHER_SSH_USER` |
+| `~/.config/weather-forecast/deployment.json` | all non-secret settings: project name and prefix, bootstrap (APIs, Terraform service account roles, state prefix, AWS Terraform user), default cloud, `location`, `network`, firewall rules, service accounts, secret names and their readers, VMs, Cloud SQL, application settings, SSH users and public keys |
+| `~/.config/weather-forecast/local.env` (mode `600`) | `PROJECT_ID`, `BILLING_ACCOUNT`, `GOOGLE_APPLICATION_CREDENTIALS` (path to the Terraform key), `AWS_PROFILE`, `WEATHER_SSH_KEY`, `WEATHER_SSH_USER` |
 | Secret Manager | passwords and the Cloudflare API token |
 
 `WEATHER_CONFIG` and `WEATHER_ENV` override the paths for the scripts;
 Terraform reads the config from `var.config_path`.
 
 VM settings use defaults with overrides: `vms.defaults` holds the common
-values, and each entry in `vms.instances` sets only what differs (address,
-machine type, disk size, role, service account). A VM with `only_for` is
+values, and each entry in `vms.instances` sets only what differs (host
+number, cloud, size, disk size). A VM with `only_for` is
 created only when at least one of its settings matches `app`, for example
 `{ "database": "vm", "backend": "rabbitmq_redis" }`. A VM's network is the
 network of its subnet.
@@ -138,8 +138,8 @@ deletion protection on, but its `version` must always be set. `source_ranges`
 of an external firewall rule has no default: without it GCP would open the rule
 to everyone, so a missing value stops the plan.
 
-`app.public` describes the public site (domain, Cloudflare zone, host,
-Let's Encrypt staging). `app.services` sets the VM and, for third-party
+`site` describes the public site (domain, Cloudflare zone, VM with the
+reverse proxy, Let's Encrypt staging). `app.services` sets the VM and, for third-party
 images, the image of each service.
 
 ## Bootstrap
@@ -167,26 +167,33 @@ the project once (Organization Policies) before step 5 can succeed.
 
 `infra/terraform/` is the root module. `providers.tf` reads the config once,
 sets the project (`TF_VAR_project_id`), region and zone, and declares the GCS
-backend. `main.tf` passes the whole config to eight local modules and wires
+backend. `main.tf` passes the whole config to nine local modules and wires
 their outputs together:
 
 ```text
-network ──networks──► firewall
-   ├──networks, subnets──► vms ◄──emails── service_accounts ──emails──► secrets
-   │                        └──external_ips──► dns
-   └──network_ids──► cloudsql
+clouds.tf: local.vm_clouds (the cloud of every VM)
+
+network ──► firewall ──security groups──► bastion, vms ◄──emails, instance profiles── service_accounts ──emails──► secrets
+   └──GCP network──► database
+network ──subnet ranges──► bastion ──private IPs──► vms (node cloud-init)
+dns, monitoring: config only
+
+Every module in the root is named by its function. Its `main.tf` only decides
+which providers are needed and calls the submodules `gcp/`, `aws/` or
+`cloudflare/`, which hold the provider resources.
 ```
 
 | Module | Creates |
 | --- | --- |
-| `network` | one VPC per entry in `networks` (with its `mtu`, also used for Docker on the VMs), one subnet per entry in `subnets` |
-| `firewall` | `firewall.external` rules (source: the rule's required `source_ranges`) and `firewall.internal` rules (source and target network tags) |
-| `service_accounts` | one service account per entry and its project roles |
-| `secrets` | one Secret Manager secret per entry in `secrets` and `secretAccessor` for each listed reader; no secret values |
-| `vms` | VMs, static IPs of VMs with `public_ip`, additional disks, the egress route through Bastion, cloud-init user data |
-| `dns` | the Cloudflare Tunnel `<prefix>-site`, its route from `app.public.domain` to `https://localhost:443` on `ui`, and the proxied CNAME record to the tunnel |
-| `monitoring` | the email notification channel, the log-based metric `<prefix>-nginx-responses`, uptime checks of `/` and `/api/latest`, alerts for CPU, memory, root disk, the 5xx share and uptime, and the `<prefix> overview` dashboard |
-| `cloudsql` | created only when `app.database` is `cloudsql`: the `VPC_PEERING` address range, the Service Networking connection, the Cloud SQL instance (no public IP, encrypted connections only) and the database |
+| `network` | `gcp/`: the VPC (with `network.gcp.mtu`) and its subnet; `aws/`: the VPC, internet gateway, bastion and node subnets with their route tables |
+| `firewall` | SSH to the bastion from `firewall.admin_ranges`, SSH from the bastion to the nodes, node traffic to the bastion, and `firewall.rules` between VMs of one cloud: network tags in `gcp/`, security groups in `aws/` |
+| `service_accounts` | `gcp/`: one service account per entry and its project roles; `aws/`: an IAM role and instance profile per AWS VM with its `aws_policies` |
+| `secrets` | `gcp/`: one Secret Manager secret per entry in `secrets` and `secretAccessor` for each listed reader; no secret values |
+| `bastion` | in every cloud with VMs: the bastion with its public IP, its cloud-init (jump-only SSH, NAT) and the default route of the nodes through it |
+| `vms` | cloud-init user data for every VM; `gcp/` and `aws/`: the VMs and their additional disks |
+| `dns` | `cloudflare/`: the Cloudflare Tunnel `<prefix>-site`, its route from `site.domain` to `https://localhost:443` on `ui`, and the proxied CNAME record to the tunnel |
+| `monitoring` | `gcp/`: the email notification channel, the log-based metric `<prefix>-nginx-responses`, uptime checks of `/` and `/api/latest`, alerts for CPU, memory, root disk, the 5xx share and uptime, and the `<prefix> overview` dashboard |
+| `database` | `gcp/`, created only when `app.database` is `cloudsql`: the `VPC_PEERING` address range, the Service Networking connection, the Cloud SQL instance (no public IP, encrypted connections only) and the database |
 
 Each VM has the network tag of its own name. VMs without a public IP also get
 the `via-bastion` tag, which the egress route and firewall rules refer to. A
@@ -246,6 +253,49 @@ terraform -chdir=infra/terraform apply
 
 Outputs: `external_ips`, `internal_ips`, `secrets` (full secret names) and
 `cloudsql` (private IP and instance name, absent when `app.database` is `vm`).
+
+## Clouds
+
+The project runs in Google Cloud and AWS from one config and one Terraform
+state in GCS.
+
+- `project.cloud` is the default cloud. A VM goes to another cloud with one
+  line: `"cloud": "aws"` in `vms.instances.<vm>`.
+- The config is grouped by topic, and each topic holds a value per cloud:
+  `location.<cloud>` (region and zone, the closest regions of both clouds:
+  Warsaw and Frankfurt), `network.<cloud>` (range
+  and MTU) and the VM dictionaries `vms.sizes`, `vms.images` and
+  `vms.disk_types`, where every name maps to both clouds, for example
+  `micro` → `{ gcp: e2-micro, aws: t3.micro }`. The schema requires a value
+  for both clouds.
+- A VM sets only `host_number`. Its address is that host in the network of
+  its cloud, so moving a VM between clouds does not change the config.
+- The root module computes only `local.vm_clouds`: the cloud of every VM
+  that is created. Every module gets the config and this map and takes what
+  it needs from the config where it uses it.
+- A bastion `<prefix>-bastion` is created in every cloud that has at least one
+  VM by the `bastion` module (`gcp/` and `aws/`). It is not described in the
+  config: it uses `vms.defaults`, takes host 10 of its subnet, gets the public
+  IP and becomes the default route of the nodes. Its cloud-init (jump-only
+  SSH, NAT) lives in the module too.
+- Terraform modules are split by function: `network`, `firewall`,
+  `service_accounts` and `vms`. Each wrapper decides which clouds need its
+  resources and calls the `gcp/` and `aws/` submodules only for them.
+- In AWS the VPC has a public subnet for the bastion (route to the internet
+  gateway) and a private subnet for the nodes (route `0.0.0.0/0` to the
+  bastion, which works as a NAT instance with `source_dest_check` off).
+  Security groups per VM replace the GCP network tags.
+- `bootstrap-aws.sh`, run with an admin profile, creates the IAM user for
+  Terraform from `bootstrap.aws_terraform_user` and saves its key in the AWS
+  profile named there. Terraform and the inventory plugin use it through
+  `AWS_PROFILE`.
+- The inventory plugin `cloud_vms` finds VMs in Compute Engine and in EC2 by
+  the `Name` tag, sets the host variable `cloud` and reaches every node
+  through the bastion of its cloud.
+- DNS, monitoring, secrets and Cloud SQL stay in Google Cloud. VMs in
+  different clouds do not reach each other yet: firewall rules are created
+  only between VMs of the same cloud until the bastions route traffic between
+  the clouds.
 
 ## Network and access
 
@@ -323,7 +373,7 @@ The operator's machine needs Ansible, `python3-jsonschema`,
 `python3-google-auth`, Docker (membership in the `docker` group) and `gcloud`.
 The run is idempotent: a repeated run with no changes reports `changed=0`.
 
-**Inventory.** The plugin `oleksiy_lohoyda.weather.gcp_vms` reads the config
+**Inventory.** The plugin `oleksiy_lohoyda.weather.cloud_vms` reads the config
 and lists the running VMs named `<prefix>-<vm>` through the Compute API, using
 `GOOGLE_APPLICATION_CREDENTIALS` and `PROJECT_ID` from `local.env`. It does
 not read the Terraform state. Hosts get the names from `vms.instances`; nodes
@@ -344,7 +394,7 @@ their values in `defaults`. There are no `group_vars`.
 4. `docker` installs `docker.io` and sets its MTU from the VPC network.
 5. `container` runs one service per call: `postgres`, `rabbitmq`, `redis`,
    then `fetcher`, `history` and `ui`. A service runs on
-   `app.services.<name>.host`. With `image` in the config the image is pulled
+   `app.services.<name>.vm`. With `image` in the config the image is pulled
    on the VM; otherwise it is built locally from its source directory, tagged
    with its image ID and copied to the VM only when that tag is missing there.
    `command` in the config replaces the default command. A service that the
@@ -356,9 +406,9 @@ their values in `defaults`. There are no `group_vars`.
    `hstore`, applies each migration once (recorded in `schema_migrations`),
    and sets the `weather_app` and `weather_fetcher` roles and privileges.
 7. `certbot` on `ui` gets a Let's Encrypt certificate for
-   `app.public.domain` with the DNS-01 challenge through the Cloudflare API,
+   `site.domain` with the DNS-01 challenge through the Cloudflare API,
    only when it is missing from the `weather-letsencrypt` volume. With
-   `app.public.letsencrypt_staging: true` it uses the staging CA under a
+   `site.letsencrypt_staging: true` it uses the staging CA under a
    separate certificate name. The systemd timer `weather-certbot-renew.timer`
    renews it daily when needed and reloads Nginx.
 
@@ -425,7 +475,7 @@ infra/
       cloudsql/
   ansible/                ansible.cfg, inventory/, collection oleksiy_lohoyda.weather
     ansible_collections/oleksiy_lohoyda/weather/
-      plugins/inventory/  gcp_vms
+      plugins/inventory/  cloud_vms
       playbooks/          site.yml
       roles/              validate_config, base, ops_agent, docker, container, database, certbot
 docs/                     Project documentation

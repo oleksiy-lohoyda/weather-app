@@ -19,7 +19,7 @@ Two independent config settings describe the deployment:
 | `rabbitmq_redis` | `cloudsql` | Cloud SQL | RabbitMQ, Redis |
 
 The `db` VM is created when at least one setting in its `only_for` matches.
-`app.services.<name>.host` sets the VM of each service.
+`app.services.<name>.vm` sets the VM of each service.
 
 The same Fetcher and History images support every combination. PostgreSQL is
 used in all of them: it always stores weather records and job state, and the
@@ -43,7 +43,7 @@ connection URLs without escaping.
 A random value can be generated with `openssl rand -hex 24`.
 
 The RabbitMQ and Redis addresses are not secrets: Ansible builds them from the
-addresses of the VMs in `app.services.<name>.host`. Changing a password in
+addresses of the VMs in `app.services.<name>.vm`. Changing a password in
 Secret Manager and running the playbook again updates the role or user and
 restarts only the containers that use it.
 
