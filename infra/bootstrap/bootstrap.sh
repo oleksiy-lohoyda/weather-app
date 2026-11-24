@@ -29,7 +29,7 @@ gcloud auth list --filter=status:ACTIVE --format='value(account)' | grep -q . ||
   die "no active gcloud account, run: gcloud auth login"
 
 PROJECT_NAME=$(cfg '.project.name')
-REGION=$(cfg '.project.region')
+REGION=$(cfg '.location.gcp.region')
 SA_NAME=$(cfg '.bootstrap.terraform_sa.name')
 STATE_PREFIX=$(cfg '.bootstrap.state.prefix')
 mapfile -t APIS < <(cfg '.bootstrap.apis[]')
@@ -76,6 +76,18 @@ if [[ ! -s $KEY_FILE ]]; then
 fi
 
 echo "terraform backend"
-GOOGLE_APPLICATION_CREDENTIALS=$KEY_FILE retry terraform -chdir="$(dirname "$0")/../terraform" init \
-  -input=false -migrate-state -force-copy \
-  -backend-config="bucket=${BUCKET#gs://}" -backend-config="prefix=$STATE_PREFIX"
+
+TF_DIR="$(dirname "$0")/../terraform"
+
+if [[ "${MIGRATE_STATE:-false}" == "true" ]]; then
+  INIT_MODE="-migrate-state"
+else
+  INIT_MODE="-reconfigure"
+fi
+
+GOOGLE_APPLICATION_CREDENTIALS="$KEY_FILE" \
+  terraform -chdir="$TF_DIR" init \
+    -input=false \
+    "$INIT_MODE" \
+    -backend-config="bucket=${BUCKET#gs://}" \
+    -backend-config="prefix=$STATE_PREFIX"
