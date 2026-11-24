@@ -1,5 +1,5 @@
 ---
-database_vm: "{{ app.services.postgres.host if app.database == 'vm' else app.services.history.host }}"
+database_vm: "{{ app.services.postgres.vm if app.database == 'vm' else app.services.history.vm }}"
 database_secret_command: "gcloud secrets versions access latest --project={{ lookup('env', 'PROJECT_ID') }} --secret={{ project.prefix }}-"
 database_admin_password: "{{ lookup('pipe', database_secret_command ~ 'postgres-admin-password') }}"
 database_app_password: "{{ lookup('pipe', database_secret_command ~ 'db-password') }}"

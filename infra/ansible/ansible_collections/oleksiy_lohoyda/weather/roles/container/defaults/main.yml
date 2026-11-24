@@ -1,6 +1,6 @@
 ---
 container_service: ""
-container_vm: "{{ app.services[container_service].host | default(app.public.host) }}"
+container_vm: "{{ app.services[container_service].vm | default(site.vm) }}"
 container_enabled: >-
   {{ (container_service != 'postgres' or app.database == 'vm')
      and (container_service not in ['rabbitmq', 'redis'] or app.backend == 'rabbitmq_redis') }}
@@ -19,11 +19,11 @@ container_redis_password: "{{ lookup('pipe', container_secret_command ~ 'redis-p
 container_cloudflare_token: "{{ lookup('pipe', container_secret_command ~ 'cloudflare-api-token') }}"
 container_cloudflare_api: https://api.cloudflare.com/client/v4
 
-container_history_ip: "{{ hostvars[app.services.history.host].ansible_host }}"
-container_fetcher_ip: "{{ hostvars[app.services.fetcher.host].ansible_host }}"
-container_rabbitmq_ip: "{{ hostvars[app.services.rabbitmq.host].ansible_host }}"
-container_redis_ip: "{{ hostvars[app.services.redis.host].ansible_host }}"
-container_db_ip: "{{ hostvars[app.services.postgres.host].ansible_host if app.database == 'vm' else cloudsql_private_ip }}"
+container_history_ip: "{{ hostvars[app.services.history.vm].ansible_host }}"
+container_fetcher_ip: "{{ hostvars[app.services.fetcher.vm].ansible_host }}"
+container_rabbitmq_ip: "{{ hostvars[app.services.rabbitmq.vm].ansible_host }}"
+container_redis_ip: "{{ hostvars[app.services.redis.vm].ansible_host }}"
+container_db_ip: "{{ hostvars[app.services.postgres.vm].ansible_host if app.database == 'vm' else cloudsql_private_ip }}"
 
-container_domain: "{{ app.public.domain }}"
-container_cert_name: "{{ app.public.domain ~ ('-staging' if app.public.letsencrypt_staging else '') }}"
+container_domain: "{{ site.domain }}"
+container_cert_name: "{{ site.domain ~ ('-staging' if site.letsencrypt_staging else '') }}"

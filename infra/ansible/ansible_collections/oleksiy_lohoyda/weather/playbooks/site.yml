@@ -14,7 +14,7 @@
     - "{{ lookup('env', 'WEATHER_CONFIG') or lookup('env', 'HOME') ~ '/.config/weather-forecast/deployment.json' }}"
   roles:
     - oleksiy_lohoyda.weather.base
-    - oleksiy_lohoyda.weather.ops_agent
+    - { role: oleksiy_lohoyda.weather.ops_agent, when: cloud == "gcp" }
     - oleksiy_lohoyda.weather.docker
     - { role: oleksiy_lohoyda.weather.container, container_service: postgres }
     - { role: oleksiy_lohoyda.weather.container, container_service: rabbitmq }

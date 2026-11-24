@@ -1,7 +1,7 @@
 ---
 - name: Find the Cloudflare account
   ansible.builtin.uri:
-    url: "{{ container_cloudflare_api }}/zones?name={{ app.public.dns_zone }}"
+    url: "{{ container_cloudflare_api }}/zones?name={{ site.dns_zone }}"
     headers:
       Authorization: "Bearer {{ container_cloudflare_token }}"
   register: container_cloudflare_zone
