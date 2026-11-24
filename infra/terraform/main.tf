@@ -1,14 +1,16 @@
 module "network" {
   source = "./modules/network"
 
-  config = local.config
+  config    = local.config
+  vm_clouds = local.vm_clouds
 }
 
 module "firewall" {
   source = "./modules/firewall"
 
-  config   = local.config
-  networks = module.network.networks
+  config    = local.config
+  vm_clouds = local.vm_clouds
+  network   = module.network
 }
 
 module "service_accounts" {
@@ -16,6 +18,7 @@ module "service_accounts" {
 
   config     = local.config
   project_id = var.project_id
+  vm_clouds  = local.vm_clouds
 }
 
 module "secrets" {
@@ -25,13 +28,25 @@ module "secrets" {
   service_accounts = module.service_accounts.emails
 }
 
+module "bastion" {
+  source = "./modules/bastion"
+
+  config           = local.config
+  vm_clouds        = local.vm_clouds
+  network          = module.network
+  firewall         = module.firewall
+  service_accounts = module.service_accounts
+}
+
 module "vms" {
   source = "./modules/vms"
 
   config           = local.config
-  networks         = module.network.networks
-  subnets          = module.network.subnets
-  service_accounts = module.service_accounts.emails
+  vm_clouds        = local.vm_clouds
+  network          = module.network
+  firewall         = module.firewall
+  bastion          = module.bastion
+  service_accounts = module.service_accounts
 }
 
 module "dns" {
@@ -47,10 +62,9 @@ module "monitoring" {
   alert_email = var.alert_email
 }
 
-module "cloudsql" {
-  source = "./modules/cloudsql"
-  count  = { vm = 0, cloudsql = 1 }[local.config.app.database]
+module "database" {
+  source = "./modules/database"
 
-  config   = local.config
-  networks = module.network.network_ids
+  config  = local.config
+  network = module.network
 }

@@ -1,15 +1,13 @@
-resource "google_compute_network" "vpc" {
-  for_each = var.config.networks
+module "gcp" {
+  source = "./gcp"
+  count  = contains(values(var.vm_clouds), "gcp") || var.config.app.database == "cloudsql" ? 1 : 0
 
-  name                    = "${var.config.project.prefix}-${each.key}"
-  auto_create_subnetworks = false
-  mtu                     = lookup(each.value, "mtu", 1460)
+  config = var.config
 }
 
-resource "google_compute_subnetwork" "subnet" {
-  for_each = var.config.subnets
+module "aws" {
+  source = "./aws"
+  count  = contains(values(var.vm_clouds), "aws") ? 1 : 0
 
-  name          = "${var.config.project.prefix}-${each.key}"
-  network       = google_compute_network.vpc[each.value.network].id
-  ip_cidr_range = each.value.cidr
+  config = var.config
 }

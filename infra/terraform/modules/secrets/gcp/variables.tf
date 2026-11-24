@@ -1,5 +1,5 @@
 variable "config" {}
 
-variable "networks" {
+variable "service_accounts" {
   type = map(string)
 }

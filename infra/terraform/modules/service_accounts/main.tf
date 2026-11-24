@@ -1,18 +1,14 @@
-resource "google_service_account" "vm" {
-  for_each = var.config.service_accounts
+module "gcp" {
+  source = "./gcp"
 
-  account_id   = "${var.config.project.prefix}-${each.key}"
-  display_name = "${var.config.project.prefix} ${each.key} VMs"
+  config     = var.config
+  project_id = var.project_id
 }
 
-resource "google_project_iam_member" "vm_role" {
-  for_each = merge([
-    for account, sa in var.config.service_accounts : {
-      for role in lookup(sa, "roles", []) : "${account}/${role}" => { account = account, role = role }
-    }
-  ]...)
+module "aws" {
+  source = "./aws"
+  count  = contains(values(var.vm_clouds), "aws") ? 1 : 0
 
-  project = var.project_id
-  role    = each.value.role
-  member  = "serviceAccount:${google_service_account.vm[each.value.account].email}"
+  config = var.config
+  vms    = [for name, cloud in var.vm_clouds : name if cloud == "aws"]
 }

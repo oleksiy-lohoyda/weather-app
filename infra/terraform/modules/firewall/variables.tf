@@ -1,5 +1,7 @@
 variable "config" {}
 
-variable "networks" {
+variable "vm_clouds" {
   type = map(string)
 }
+
+variable "network" {}

@@ -3,11 +3,11 @@ resource "google_compute_global_address" "peering" {
   purpose       = "VPC_PEERING"
   address_type  = "INTERNAL"
   prefix_length = try(var.config.cloudsql.peering_prefix_length, 20)
-  network       = var.networks[var.config.cloudsql.network]
+  network       = var.network_id
 }
 
 resource "google_service_networking_connection" "peering" {
-  network                 = var.networks[var.config.cloudsql.network]
+  network                 = var.network_id
   service                 = "servicenetworking.googleapis.com"
   reserved_peering_ranges = [google_compute_global_address.peering.name]
   deletion_policy         = "ABANDON"
@@ -25,7 +25,7 @@ resource "google_sql_database_instance" "db" {
     disk_size         = try(var.config.cloudsql.disk_gb, 10)
 
     location_preference {
-      zone = var.config.project.zone
+      zone = var.config.location.gcp.zone
     }
 
     backup_configuration {
@@ -34,7 +34,7 @@ resource "google_sql_database_instance" "db" {
 
     ip_configuration {
       ipv4_enabled    = false
-      private_network = var.networks[var.config.cloudsql.network]
+      private_network = var.network_id
       ssl_mode        = "ENCRYPTED_ONLY"
     }
   }

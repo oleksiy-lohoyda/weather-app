@@ -1,27 +1,18 @@
-resource "google_compute_firewall" "external" {
-  for_each = var.config.firewall.external
+module "gcp" {
+  source = "./gcp"
+  count  = contains(values(var.vm_clouds), "gcp") ? 1 : 0
 
-  name          = "${var.config.project.prefix}-ext-${each.key}"
-  network       = var.networks[each.value.network]
-  source_ranges = each.value.source_ranges
-  target_tags   = each.value.to
-
-  allow {
-    protocol = lookup(each.value, "protocol", "tcp")
-    ports    = lookup(each.value, "ports", [])
-  }
+  config  = var.config
+  network = var.network.gcp.network_name
+  vms     = [for name, cloud in var.vm_clouds : name if cloud == "gcp"]
 }
 
-resource "google_compute_firewall" "internal" {
-  for_each = var.config.firewall.internal
+module "aws" {
+  source = "./aws"
+  count  = contains(values(var.vm_clouds), "aws") ? 1 : 0
 
-  name        = "${var.config.project.prefix}-int-${each.key}"
-  network     = var.networks[each.value.network]
-  source_tags = each.value.from
-  target_tags = each.value.to
-
-  allow {
-    protocol = lookup(each.value, "protocol", "tcp")
-    ports    = lookup(each.value, "ports", [])
-  }
+  config     = var.config
+  vpc_id     = var.network.aws.vpc_id
+  nodes_cidr = var.network.aws.nodes_cidr
+  vms        = [for name, cloud in var.vm_clouds : name if cloud == "aws"]
 }

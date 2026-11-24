@@ -1,13 +1,13 @@
 variable "config" {}
 
-variable "networks" {
+variable "vm_clouds" {
   type = map(string)
 }
 
-variable "subnets" {
-  type = map(string)
-}
+variable "network" {}
 
-variable "service_accounts" {
-  type = map(string)
-}
+variable "firewall" {}
+
+variable "bastion" {}
+
+variable "service_accounts" {}
