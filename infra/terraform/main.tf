@@ -26,6 +26,7 @@ module "secrets" {
 
   config           = local.config
   service_accounts = module.service_accounts.emails
+  aws_roles        = module.service_accounts.aws_roles
 }
 
 module "bastion" {

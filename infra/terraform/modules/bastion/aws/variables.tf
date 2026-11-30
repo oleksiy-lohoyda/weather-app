@@ -13,3 +13,11 @@ variable "security_group" {
 variable "user_data" {
   type = string
 }
+
+variable "remote_cidrs" {
+  type = list(string)
+}
+
+variable "instance_profile" {
+  type = string
+}

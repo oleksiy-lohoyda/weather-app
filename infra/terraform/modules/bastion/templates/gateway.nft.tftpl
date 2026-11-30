@@ -4,8 +4,10 @@ table inet weather_gateway {
   chain forward {
     type filter hook forward priority filter; policy drop;
     ct state invalid drop
+    oifname "tailscale0" tcp flags syn tcp option maxseg size set rt mtu
     ct state established,related accept
     ip saddr { ${cidrs} } accept
+    iifname "tailscale0" ip daddr { ${cidrs} } accept
   }
 }
 
@@ -14,6 +16,6 @@ flush table ip weather_gateway_nat
 table ip weather_gateway_nat {
   chain postrouting {
     type nat hook postrouting priority srcnat; policy accept;
-    ip saddr { ${cidrs} } ip daddr != { ${cidrs} } masquerade
+    ip saddr { ${cidrs} } ip daddr != { ${private_cidrs} } masquerade
   }
 }

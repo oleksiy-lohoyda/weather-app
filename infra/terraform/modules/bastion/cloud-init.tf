@@ -26,12 +26,37 @@ locals {
         {
           path        = "/etc/nftables.conf"
           permissions = "0644"
-          content     = templatefile("${path.module}/templates/gateway.nft.tftpl", { cidrs = var.config.network[cloud].cidr })
+          content = templatefile("${path.module}/templates/gateway.nft.tftpl", {
+            cidrs         = var.config.network[cloud].cidr
+            private_cidrs = join(", ", [for network in var.config.network : network.cidr])
+          })
         },
         {
           path        = "/etc/sysctl.d/90-weather-gateway.conf"
           permissions = "0644"
           content     = "net.ipv4.ip_forward = 1\n"
+        },
+        {
+          path        = "/etc/default/tailscaled"
+          permissions = "0644"
+          content     = "PORT=\"${var.config.vpn.tailscale.port}\"\nFLAGS=\"\"\n"
+        },
+        {
+          path        = "/etc/systemd/system/weather-tailscale.service"
+          permissions = "0644"
+          content     = file("${path.module}/templates/weather-tailscale.service")
+        },
+        {
+          path        = "/var/lib/weather-forecast/tailscale-up.sh"
+          permissions = "0700"
+          content = templatefile("${path.module}/templates/tailscale-up.sh.tftpl", {
+            cloud    = cloud
+            region   = var.config.location.aws.region
+            secret   = "${var.config.project.prefix}-${var.config.vpn.tailscale.auth_secret}"
+            hostname = "${var.config.project.prefix}-bastion-${cloud}"
+            tag      = var.config.vpn.tailscale.tag
+            routes   = var.config.network[cloud].cidr
+          })
         },
         {
           path        = "/var/lib/weather-forecast/setup.sh"

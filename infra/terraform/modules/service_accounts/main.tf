@@ -10,5 +10,5 @@ module "aws" {
   count  = contains(values(var.vm_clouds), "aws") ? 1 : 0
 
   config = var.config
-  vms    = [for name, cloud in var.vm_clouds : name if cloud == "aws"]
+  vms    = concat([for name, cloud in var.vm_clouds : name if cloud == "aws"], ["bastion"])
 }

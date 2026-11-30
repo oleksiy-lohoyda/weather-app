@@ -9,13 +9,15 @@ data "aws_ami" "image" {
 }
 
 resource "aws_instance" "bastion" {
-  ami                    = data.aws_ami.image.id
-  instance_type          = var.config.vms.sizes[var.config.vms.defaults.size].aws
-  subnet_id              = var.network.bastion_subnet_id
-  private_ip             = var.ip
-  vpc_security_group_ids = [var.security_group]
-  source_dest_check      = false
-  user_data              = var.user_data
+  ami                         = data.aws_ami.image.id
+  instance_type               = var.config.vms.sizes[var.config.vms.defaults.size].aws
+  subnet_id                   = var.network.bastion_subnet_id
+  private_ip                  = var.ip
+  vpc_security_group_ids      = [var.security_group]
+  source_dest_check           = false
+  iam_instance_profile        = var.instance_profile
+  user_data                   = var.user_data
+  user_data_replace_on_change = true
 
   root_block_device {
     volume_size = var.config.vms.defaults.boot_disk_gb
@@ -47,5 +49,13 @@ resource "aws_eip" "bastion" {
 resource "aws_route" "egress" {
   route_table_id         = var.network.nodes_route_table_id
   destination_cidr_block = "0.0.0.0/0"
+  network_interface_id   = aws_instance.bastion.primary_network_interface_id
+}
+
+resource "aws_route" "remote" {
+  for_each = toset(var.remote_cidrs)
+
+  route_table_id         = var.network.nodes_route_table_id
+  destination_cidr_block = each.key
   network_interface_id   = aws_instance.bastion.primary_network_interface_id
 }

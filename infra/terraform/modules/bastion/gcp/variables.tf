@@ -13,3 +13,7 @@ variable "user_data" {
 variable "service_account" {
   type = string
 }
+
+variable "remote_cidrs" {
+  type = list(string)
+}

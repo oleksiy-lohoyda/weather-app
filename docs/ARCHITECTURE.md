@@ -301,10 +301,37 @@ state in GCS.
 - The inventory plugin `cloud_vms` finds VMs in Compute Engine and in EC2 by
   the `Name` tag, sets the host variable `cloud` and reaches every node
   through the bastion of its cloud.
-- DNS, monitoring, secrets and Cloud SQL stay in Google Cloud. VMs in
-  different clouds do not reach each other yet: firewall rules are created
-  only between VMs of the same cloud until the bastions route traffic between
-  the clouds.
+- DNS, monitoring, secrets and Cloud SQL stay in Google Cloud. A secret with
+  `aws_copy` also gets an empty AWS Secrets Manager secret of the same name,
+  readable by the AWS roles of its `accessors`.
+
+### VPN between the clouds (Tailscale)
+
+Every bastion is a Tailscale subnet router. On first boot it installs
+Tailscale and starts `weather-tailscale.service`, which reads the OAuth client
+secret named in `vpn.tailscale.auth_secret` (Secret Manager in Google Cloud,
+Secrets Manager in AWS, through the bastion's own service account or role)
+and runs `tailscale up` with `ephemeral=true&preauthorized=true`, the tag
+`vpn.tailscale.tag`, `--advertise-routes=<network of its cloud>`,
+`--accept-routes` and `--snat-subnet-routes=false`. Until the secret has a
+value the service retries every 30 seconds. The key is never written to
+cloud-init or the Terraform state.
+
+The tailnet policy (edited in the Tailscale admin console) owns the tag,
+auto-approves both networks as routes and allows traffic between them.
+
+- Routes: when VMs run in both clouds, each VPC routes the network of the
+  other cloud to its bastion (`google_compute_route` for `via-bastion`,
+  `aws_route` in the nodes route table).
+- nftables on the bastion accepts traffic from `tailscale0` to its own
+  network, clamps the TCP MSS on `tailscale0` and masquerades only traffic
+  that leaves both private networks, so VMs see each other's real addresses.
+- Firewall: a rule from `firewall.rules` whose source VM is in the other
+  cloud allows that VM's address (`/32`, from `host_number`); UDP
+  `vpn.tailscale.port` is open on both bastions for direct connections.
+- A change of the bastion cloud-init replaces the bastion
+  (`replace_triggered_by` in Google Cloud, `user_data_replace_on_change` in
+  AWS); the ephemeral node of the old bastion leaves the tailnet by itself.
 
 ## Network and access
 

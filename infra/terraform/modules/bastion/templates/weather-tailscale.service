@@ -1,0 +1,16 @@
+[Unit]
+Description=Join the Tailscale network as a subnet router
+Wants=network-online.target
+After=network-online.target tailscaled.service
+Requires=tailscaled.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/var/lib/weather-forecast/tailscale-up.sh
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

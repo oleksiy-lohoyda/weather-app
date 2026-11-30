@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+state=$(tailscale status --json 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin).get("BackendState", ""))' || true)
+[[ $state == Running ]] && exit 0
+
+key_file=$(mktemp /run/weather-tailscale-key.XXXXXX)
+trap 'rm -f "$key_file"' EXIT
+
+%{ if cloud == "gcp" ~}
+metadata=http://metadata.google.internal/computeMetadata/v1
+project=$(curl -sf -H 'Metadata-Flavor: Google' "$metadata/project/project-id")
+token=$(curl -sf -H 'Metadata-Flavor: Google' "$metadata/instance/service-accounts/default/token" |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')
+curl -sf -H @<(printf 'Authorization: Bearer %s' "$token") \
+  "https://secretmanager.googleapis.com/v1/projects/$project/secrets/${secret}/versions/latest:access" |
+  python3 -c 'import base64, json, sys; sys.stdout.write(base64.b64decode(json.load(sys.stdin)["payload"]["data"]).decode().strip())' >"$key_file"
+%{ else ~}
+command -v aws >/dev/null || snap install aws-cli --classic
+aws secretsmanager get-secret-value --region ${region} --secret-id ${secret} --query SecretString --output text |
+  tr -d '\n' >"$key_file"
+%{ endif ~}
+
+[[ -s $key_file ]]
+printf '?ephemeral=true&preauthorized=true' >>"$key_file"
+
+tailscale up \
+  --auth-key="file:$key_file" \
+  --hostname=${hostname} \
+  --advertise-tags=${tag} \
+  --advertise-routes=${routes} \
+  --accept-routes \
+  --snat-subnet-routes=false

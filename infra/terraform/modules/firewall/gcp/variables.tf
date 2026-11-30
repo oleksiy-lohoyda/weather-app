@@ -7,3 +7,7 @@ variable "network" {
 variable "vms" {
   type = list(string)
 }
+
+variable "vm_ips" {
+  type = map(string)
+}

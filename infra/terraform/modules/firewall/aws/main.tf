@@ -59,7 +59,7 @@ resource "aws_vpc_security_group_ingress_rule" "rule" {
         for combination in setproduct(rule.from, rule.to, rule.ports) : {
           rule = name, from = combination[0], to = combination[1], port = combination[2]
         }
-        if contains(var.vms, combination[0]) && contains(var.vms, combination[1])
+        if contains(keys(var.vm_ips), combination[0]) && contains(var.vms, combination[1])
       ]
     ]) : "${item.rule}/${item.from}/${item.to}/${item.port}" => item
   }
@@ -68,5 +68,14 @@ resource "aws_vpc_security_group_ingress_rule" "rule" {
   ip_protocol                  = "tcp"
   from_port                    = each.value.port
   to_port                      = each.value.port
-  referenced_security_group_id = aws_security_group.node[each.value.from].id
+  referenced_security_group_id = contains(var.vms, each.value.from) ? aws_security_group.node[each.value.from].id : null
+  cidr_ipv4                    = contains(var.vms, each.value.from) ? null : "${var.vm_ips[each.value.from]}/32"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "tailscale" {
+  security_group_id = aws_security_group.bastion.id
+  ip_protocol       = "udp"
+  from_port         = var.config.vpn.tailscale.port
+  to_port           = var.config.vpn.tailscale.port
+  cidr_ipv4         = "0.0.0.0/0"
 }

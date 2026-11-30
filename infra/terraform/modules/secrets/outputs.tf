@@ -1,3 +1,6 @@
 output "names" {
-  value = module.gcp.names
+  value = {
+    gcp = module.gcp.names
+    aws = try(module.aws[0].names, {})
+  }
 }

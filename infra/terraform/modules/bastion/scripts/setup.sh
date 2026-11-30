@@ -16,3 +16,14 @@ sysctl --system >/dev/null
 nft --check --file /etc/nftables.conf
 systemctl enable nftables.service
 systemctl restart nftables.service
+
+. /etc/os-release
+install -d -m 755 /usr/share/keyrings
+curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$VERSION_CODENAME.noarmor.gpg" -o /usr/share/keyrings/tailscale-archive-keyring.gpg
+curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$VERSION_CODENAME.tailscale-keyring.list" -o /etc/apt/sources.list.d/tailscale.list
+apt-get update
+apt-get install -y -o Dpkg::Options::=--force-confold tailscale
+systemctl daemon-reload
+systemctl restart tailscaled.service
+systemctl enable weather-tailscale.service
+systemctl start --no-block weather-tailscale.service
