@@ -16,7 +16,7 @@ done
 USER_NAME=$(cfg '.bootstrap.aws_terraform_user.name')
 PROFILE=$(cfg '.bootstrap.aws_terraform_user.profile')
 REGION=$(cfg '.location.aws.region')
-mapfile -t POLICIES < <(cfg '.bootstrap.aws_terraform_user.policies[]')
+POLICY=$(jq -ec '.bootstrap.aws_terraform_user.policy' "$CONFIG")
 
 admin sts get-caller-identity >/dev/null || die "profile $ADMIN_PROFILE does not work, run: aws configure --profile $ADMIN_PROFILE"
 
@@ -24,9 +24,14 @@ echo "user $USER_NAME"
 admin iam get-user --user-name "$USER_NAME" >/dev/null 2>&1 ||
   admin iam create-user --user-name "$USER_NAME" >/dev/null
 
-for policy in "${POLICIES[@]}"; do
-  echo "policy $policy"
-  admin iam attach-user-policy --user-name "$USER_NAME" --policy-arn "$policy"
+echo "policy $USER_NAME"
+admin iam put-user-policy --user-name "$USER_NAME" --policy-name "$USER_NAME" --policy-document "$POLICY"
+
+mapfile -t ATTACHED < <(admin iam list-attached-user-policies --user-name "$USER_NAME" \
+  --query 'AttachedPolicies[].PolicyArn' --output text | tr '\t' '\n' | sed '/^$/d')
+for policy in "${ATTACHED[@]}"; do
+  echo "detach $policy"
+  admin iam detach-user-policy --user-name "$USER_NAME" --policy-arn "$policy"
 done
 
 if aws --profile "$PROFILE" sts get-caller-identity >/dev/null 2>&1; then
@@ -39,5 +44,3 @@ else
   unset key
 fi
 aws configure set region "$REGION" --profile "$PROFILE"
-
-echo "done: set AWS_PROFILE=$PROFILE in local.env"

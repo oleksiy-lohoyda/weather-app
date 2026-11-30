@@ -292,9 +292,12 @@ state in GCS.
   bastion, which works as a NAT instance with `source_dest_check` off).
   Security groups per VM replace the GCP network tags.
 - `bootstrap-aws.sh`, run with an admin profile, creates the IAM user for
-  Terraform from `bootstrap.aws_terraform_user` and saves its key in the AWS
-  profile named there. Terraform and the inventory plugin use it through
-  `AWS_PROFILE`.
+  Terraform from `bootstrap.aws_terraform_user`, writes `policy` from the
+  config as its only inline policy, detaches every managed policy and saves
+  its key in the AWS profile named there. The policy allows EC2 in the AWS
+  region, IAM roles and instance profiles named `tf-weather-*` passed only to
+  EC2, and Secrets Manager secrets named `tf-weather-*`. Terraform and the
+  inventory plugin use the user through `AWS_PROFILE`.
 - The inventory plugin `cloud_vms` finds VMs in Compute Engine and in EC2 by
   the `Name` tag, sets the host variable `cloud` and reaches every node
   through the bastion of its cloud.
