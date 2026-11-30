@@ -262,12 +262,18 @@ state in GCS.
 - `project.cloud` is the default cloud. A VM goes to another cloud with one
   line: `"cloud": "aws"` in `vms.instances.<vm>`.
 - The config is grouped by topic, and each topic holds a value per cloud:
-  `location.<cloud>` (region and zone, the closest regions of both clouds:
-  Warsaw and Frankfurt), `network.<cloud>` (range
+  `location.<cloud>` (region and zone, both in Stockholm, the only region the
+  AWS account allows), `network.<cloud>` (range
   and MTU) and the VM dictionaries `vms.sizes`, `vms.images` and
   `vms.disk_types`, where every name maps to both clouds, for example
   `micro` → `{ gcp: e2-micro, aws: t3.micro }`. The schema requires a value
   for both clouds.
+- An AWS image is not an AMI ID, which differs per region and changes with
+  every release, but its owner account and name pattern, for example
+  Canonical's `ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*`.
+  Terraform takes the newest matching AMI in the region (`data "aws_ami"`);
+  `ignore_changes = [ami]` keeps running VMs on the image they were created
+  with.
 - A VM sets only `host_number`. Its address is that host in the network of
   its cloud, so moving a VM between clouds does not change the config.
 - The root module computes only `local.vm_clouds`: the cloud of every VM

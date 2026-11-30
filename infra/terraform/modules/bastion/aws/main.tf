@@ -1,5 +1,15 @@
+data "aws_ami" "image" {
+  owners      = [var.config.vms.images[var.config.vms.defaults.image].aws.owner]
+  most_recent = true
+
+  filter {
+    name   = "name"
+    values = [var.config.vms.images[var.config.vms.defaults.image].aws.name]
+  }
+}
+
 resource "aws_instance" "bastion" {
-  ami                    = var.config.vms.images[var.config.vms.defaults.image].aws
+  ami                    = data.aws_ami.image.id
   instance_type          = var.config.vms.sizes[var.config.vms.defaults.size].aws
   subnet_id              = var.network.bastion_subnet_id
   private_ip             = var.ip

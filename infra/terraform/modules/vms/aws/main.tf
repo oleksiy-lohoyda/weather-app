@@ -3,10 +3,22 @@ locals {
   vms      = { for name in var.vms : name => merge(local.defaults, var.config.vms.instances[name]) }
 }
 
+data "aws_ami" "image" {
+  for_each = var.config.vms.images
+
+  owners      = [each.value.aws.owner]
+  most_recent = true
+
+  filter {
+    name   = "name"
+    values = [each.value.aws.name]
+  }
+}
+
 resource "aws_instance" "node" {
   for_each = local.vms
 
-  ami                    = var.config.vms.images[each.value.image].aws
+  ami                    = data.aws_ami.image[each.value.image].id
   instance_type          = var.config.vms.sizes[each.value.size].aws
   subnet_id              = var.network.nodes_subnet_id
   private_ip             = cidrhost(var.network.nodes_cidr, each.value.host_number)
