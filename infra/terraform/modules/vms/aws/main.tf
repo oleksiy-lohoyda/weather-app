@@ -1,12 +1,6 @@
 locals {
   defaults = var.config.vms.defaults
   vms      = { for name in var.vms : name => merge(local.defaults, var.config.vms.instances[name]) }
-
-  disks = {
-    for item in flatten([
-      for name, vm in local.vms : [for index, disk in vm.disks : merge(disk, { vm = name, index = index })]
-    ]) : "${item.vm}-disk-${item.index + 1}" => item
-  }
 }
 
 resource "aws_instance" "node" {
@@ -39,7 +33,11 @@ resource "aws_instance" "node" {
 }
 
 resource "aws_ebs_volume" "data" {
-  for_each = local.disks
+  for_each = {
+    for item in flatten([
+      for name, vm in local.vms : [for index, disk in vm.disks : merge(disk, { vm = name, index = index })]
+    ]) : "${item.vm}-disk-${item.index + 1}" => item
+  }
 
   availability_zone = var.config.location.aws.zone
   size              = each.value.size_gb
@@ -51,7 +49,11 @@ resource "aws_ebs_volume" "data" {
 }
 
 resource "aws_volume_attachment" "data" {
-  for_each = local.disks
+  for_each = {
+    for item in flatten([
+      for name, vm in local.vms : [for index, disk in vm.disks : merge(disk, { vm = name, index = index })]
+    ]) : "${item.vm}-disk-${item.index + 1}" => item
+  }
 
   device_name = "/dev/sd${["f", "g", "h", "i", "j"][each.value.index]}"
   volume_id   = aws_ebs_volume.data[each.key].id
