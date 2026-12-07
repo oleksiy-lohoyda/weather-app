@@ -1,0 +1,48 @@
+---
+- name: Log in to the registry
+  community.docker.docker_login:
+    registry_url: "{{ images_registry.split('/') | first }}"
+    username: oauth2accesstoken
+    password: "{{ lookup('pipe', 'gcloud auth print-access-token') }}"
+  changed_when: false
+  no_log: true
+
+- name: Build the images
+  community.docker.docker_image_build:
+    name: "{{ images_registry }}/weather-{{ item }}"
+    tag: build
+    path: "{{ images_source_root }}/services/{{ item }}"
+    platform: linux/amd64
+    rebuild: always
+    labels:
+      weather-forecast: "true"
+  environment:
+    BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+  loop: "{{ images_services }}"
+  register: images_built
+  changed_when: false
+
+- name: Tag the images by content
+  community.docker.docker_image_tag:
+    name: "{{ images_registry }}/weather-{{ item.item }}:build"
+    repository:
+      - "{{ images_registry }}/weather-{{ item.item }}:{{ item.image.Id[7:19] }}"
+  loop: "{{ images_built.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  changed_when: false
+
+- name: Push the images
+  community.docker.docker_image_push:
+    name: "{{ images_registry }}/weather-{{ item.item }}"
+    tag: "{{ item.image.Id[7:19] }}"
+  loop: "{{ images_built.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Remember the pushed images
+  ansible.builtin.set_fact:
+    images_refs: "{{ images_refs | default({}) | combine({item.item: images_registry ~ '/weather-' ~ item.item ~ ':' ~ item.image.Id[7:19]}) }}"
+  loop: "{{ images_built.results }}"
+  loop_control:
+    label: "{{ item.item }}"

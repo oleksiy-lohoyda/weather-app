@@ -21,3 +21,7 @@ output "cloudsql" {
 output "k3s_api_address" {
   value = module.load_balancer.k3s_api_address
 }
+
+output "registry" {
+  value = module.registry.url
+}

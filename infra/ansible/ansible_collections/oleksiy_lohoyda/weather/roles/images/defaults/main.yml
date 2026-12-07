@@ -1,0 +1,4 @@
+---
+images_services: [fetcher, history, ui]
+images_registry: "{{ location.gcp.region }}-docker.pkg.dev/{{ lookup('env', 'PROJECT_ID') }}/{{ registry.repository }}"
+images_source_root: "{{ playbook_dir }}/../../../../../.."

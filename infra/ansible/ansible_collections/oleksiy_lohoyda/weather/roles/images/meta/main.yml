@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: images
+  namespace: oleksiy_lohoyda
+  author: Oleksiy Lohoyda
+  description: Builds the application images and pushes them to Artifact Registry.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags: []
+dependencies: []

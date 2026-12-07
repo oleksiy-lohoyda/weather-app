@@ -78,3 +78,10 @@ module "load_balancer" {
   network   = module.network
   vms       = module.vms
 }
+
+module "registry" {
+  source = "./modules/registry"
+
+  config     = local.config
+  project_id = var.project_id
+}

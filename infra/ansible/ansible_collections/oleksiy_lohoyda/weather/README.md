@@ -27,6 +27,7 @@ ansible-playbook oleksiy_lohoyda.weather.site
 | `base` | role | package upgrades and base packages |
 | `ops_agent` | role | Google Cloud Ops Agent |
 | `k3s` | role | k3s of the config version as a server or an agent: the first server starts the cluster, the other servers join it by its address, agents join through the API load balancer; stops on a version change unless run with `--tags k3s_upgrade` |
+| `images` | role | builds `fetcher`, `history` and `ui`, tags them by image ID and pushes them to Artifact Registry |
 | `docker` | role | Docker with the VPC MTU |
 | `container` | role | one application container, chosen by `container_service` |
 | `database` | role | PGMQ, hstore, migrations, roles and grants |

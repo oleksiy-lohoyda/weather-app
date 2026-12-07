@@ -49,3 +49,11 @@
     - oleksiy_lohoyda.weather.certbot
     - { role: oleksiy_lohoyda.weather.container, container_service: ui }
     - { role: oleksiy_lohoyda.weather.container, container_service: cloudflared }
+
+- name: Build and push the application images
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - "{{ lookup('env', 'WEATHER_CONFIG') or lookup('env', 'HOME') ~ '/.config/weather-forecast/deployment.json' }}"
+  roles:
+    - oleksiy_lohoyda.weather.images
