@@ -7,7 +7,7 @@
   roles:
     - oleksiy_lohoyda.weather.validate_config
 
-- name: Configure the VMs and deploy the application
+- name: Configure the VMs
   hosts: node
   become: true
   vars_files:
@@ -15,6 +15,30 @@
   roles:
     - oleksiy_lohoyda.weather.base
     - { role: oleksiy_lohoyda.weather.ops_agent, when: cloud == "gcp" }
+
+- name: Set up the k3s servers one by one
+  hosts: k3s_server
+  become: true
+  serial: 1
+  vars_files:
+    - "{{ lookup('env', 'WEATHER_CONFIG') or lookup('env', 'HOME') ~ '/.config/weather-forecast/deployment.json' }}"
+  roles:
+    - oleksiy_lohoyda.weather.k3s
+
+- name: Join the k3s agents
+  hosts: k3s_agent
+  become: true
+  vars_files:
+    - "{{ lookup('env', 'WEATHER_CONFIG') or lookup('env', 'HOME') ~ '/.config/weather-forecast/deployment.json' }}"
+  roles:
+    - oleksiy_lohoyda.weather.k3s
+
+- name: Deploy the application on the VMs
+  hosts: node:!k3s
+  become: true
+  vars_files:
+    - "{{ lookup('env', 'WEATHER_CONFIG') or lookup('env', 'HOME') ~ '/.config/weather-forecast/deployment.json' }}"
+  roles:
     - oleksiy_lohoyda.weather.docker
     - { role: oleksiy_lohoyda.weather.container, container_service: postgres }
     - { role: oleksiy_lohoyda.weather.container, container_service: rabbitmq }

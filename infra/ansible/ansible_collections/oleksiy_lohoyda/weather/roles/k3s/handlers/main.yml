@@ -1,0 +1,6 @@
+---
+- name: Restart k3s
+  ansible.builtin.service:
+    name: "{{ k3s_service }}"
+    state: restarted
+  when: k3s_installed_version != ''

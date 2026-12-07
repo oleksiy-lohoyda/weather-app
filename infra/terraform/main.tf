@@ -69,3 +69,12 @@ module "database" {
   config  = local.config
   network = module.network
 }
+
+module "load_balancer" {
+  source = "./modules/load_balancer"
+
+  config    = local.config
+  vm_clouds = local.vm_clouds
+  network   = module.network
+  vms       = module.vms
+}

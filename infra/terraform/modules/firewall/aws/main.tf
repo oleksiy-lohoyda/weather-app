@@ -65,7 +65,7 @@ resource "aws_vpc_security_group_ingress_rule" "rule" {
   }
 
   security_group_id            = aws_security_group.node[each.value.to].id
-  ip_protocol                  = "tcp"
+  ip_protocol                  = lookup(var.config.firewall.rules[each.value.rule], "protocol", "tcp")
   from_port                    = each.value.port
   to_port                      = each.value.port
   referenced_security_group_id = contains(var.vms, each.value.from) ? aws_security_group.node[each.value.from].id : null

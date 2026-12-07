@@ -1,0 +1,118 @@
+---
+- name: Read the installed k3s version
+  ansible.builtin.command: k3s --version
+  register: k3s_installed
+  changed_when: false
+  failed_when: false
+  tags: [always]
+
+- name: Compare the installed version with the config
+  ansible.builtin.set_fact:
+    k3s_installed_version: "{{ (k3s_installed.stdout | regex_search('v[0-9]+\\.[0-9]+\\.[0-9]+\\+k3s[0-9]+')) or '' }}"
+  tags: [always]
+
+- name: Stop when the version differs and no upgrade was asked for
+  ansible.builtin.fail:
+    msg: >-
+      k3s {{ k3s_installed_version }} is installed, the config wants {{ k3s.version }}.
+      Run the playbook with --tags k3s_upgrade to upgrade.
+  when:
+    - k3s_installed_version != ''
+    - k3s_installed_version != k3s.version
+    - "'k3s_upgrade' not in ansible_run_tags"
+  tags: [always]
+
+- name: Read the cluster token from the first server
+  ansible.builtin.slurp:
+    src: "{{ k3s_token_file }}"
+  delegate_to: "{{ k3s_first_server }}"
+  register: k3s_token_content
+  when: inventory_hostname != k3s_first_server
+  no_log: true
+  tags: [always]
+
+- name: Create the k3s and installer directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /etc/rancher/k3s
+    - "{{ k3s_install_script | dirname }}"
+  tags: [k3s, k3s_upgrade]
+
+- name: Write the k3s config
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/rancher/k3s/config.yaml
+    mode: "0600"
+  vars:
+    k3s_token: "{{ (k3s_token_content.content | b64decode | trim) if inventory_hostname != k3s_first_server else '' }}"
+  notify: Restart k3s
+  no_log: true
+  tags: [k3s, k3s_upgrade]
+
+- name: Download the k3s installer of the config version
+  ansible.builtin.get_url:
+    url: "{{ k3s_install_script_url }}"
+    dest: "{{ k3s_install_script }}"
+    mode: "0755"
+  tags: [k3s, k3s_upgrade]
+
+- name: Install or upgrade k3s
+  ansible.builtin.command: "{{ k3s_install_script }}"
+  environment:
+    INSTALL_K3S_VERSION: "{{ k3s.version }}"
+    INSTALL_K3S_EXEC: "{{ k3s_role }}"
+  when: k3s_installed_version != k3s.version
+  tags: [k3s, k3s_upgrade]
+
+- name: Start k3s
+  ansible.builtin.service:
+    name: "{{ k3s_service }}"
+    state: started
+    enabled: true
+  tags: [k3s, k3s_upgrade]
+
+- name: Apply config changes
+  ansible.builtin.meta: flush_handlers
+  tags: [k3s, k3s_upgrade]
+
+- name: Wait for the API on the server
+  ansible.builtin.wait_for:
+    port: "{{ k3s.api_port }}"
+    timeout: 300
+  when: k3s_role == 'server'
+  tags: [k3s, k3s_upgrade]
+
+- name: Wait until the node is Ready in the cluster
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - get
+      - node
+      - "{{ inventory_hostname }}"
+      - -o
+      - jsonpath={.status.conditions[?(@.type=="Ready")].status}
+  delegate_to: "{{ k3s_first_server }}"
+  register: k3s_ready
+  until: k3s_ready.stdout == 'True'
+  retries: 30
+  delay: 10
+  changed_when: false
+  tags: [k3s, k3s_upgrade]
+
+- name: Install the Kubernetes Python client for the Ansible modules
+  when: k3s_role == 'server'
+  tags: [k3s]
+  block:
+    - name: Install venv
+      ansible.builtin.apt:
+        name: python3-venv
+
+    - name: Install the client
+      ansible.builtin.pip:
+        name: kubernetes=={{ k3s.python_kubernetes }}
+        virtualenv: "{{ k3s_python }}"
+        virtualenv_command: python3 -m venv

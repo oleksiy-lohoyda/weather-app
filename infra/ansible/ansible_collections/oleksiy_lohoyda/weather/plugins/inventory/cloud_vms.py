@@ -8,6 +8,7 @@ description:
   - Places every VM from C(vms.instances) in its cloud, C(vms.instances.<vm>.cloud) or C(project.cloud).
   - Adds every running VM named C({prefix}-{vm}), from Compute Engine or from EC2 by the C(Name) tag.
   - Puts nodes in the group C(node) and in a group per cloud. Each node is reached through the bastion C({prefix}-bastion) of its cloud.
+  - Puts a VM with C(role) in the groups C(k3s) and C(k3s_<role>), and sets C(k3s_api_address) from C(k3s.load_balancer.host_number).
   - Sets the host variable C(cloud) and C(cloudsql_private_ip) when the Cloud SQL instance C({prefix}-db) exists.
   - Uses GOOGLE_APPLICATION_CREDENTIALS for Google Cloud and the AWS profile from AWS_PROFILE for AWS.
 options:
@@ -37,6 +38,7 @@ requirements:
   - boto3 when a VM is in AWS
 """
 
+import ipaddress
 import json
 
 import google.auth
@@ -112,6 +114,11 @@ class InventoryModule(BaseInventoryPlugin):
         self.inventory.add_group("node")
         for cloud in clouds:
             self.inventory.add_group(cloud)
+        roles = {vm["role"] for vm in config["vms"]["instances"].values() if "role" in vm}
+        if roles:
+            self.inventory.add_group("k3s")
+        for role in roles:
+            self.inventory.add_group(f"k3s_{role}")
         for name, cloud in vm_clouds.items():
             instance = running[cloud].get(f"{prefix}-{name}")
             if instance is None or bastions[cloud] is None:
@@ -119,6 +126,10 @@ class InventoryModule(BaseInventoryPlugin):
             self.inventory.add_host(name, group="node")
             self.inventory.add_host(name, group=cloud)
             self.inventory.set_variable(name, "cloud", cloud)
+            role = config["vms"]["instances"][name].get("role")
+            if role:
+                self.inventory.add_host(name, group="k3s")
+                self.inventory.add_host(name, group=f"k3s_{role}")
             self.inventory.set_variable(name, "ansible_host", instance["private_ip"])
             self.inventory.set_variable(name, "ansible_port", ssh["port"])
             self.inventory.set_variable(name, "ansible_ssh_private_key_file", key)
@@ -126,6 +137,12 @@ class InventoryModule(BaseInventoryPlugin):
                 name,
                 "ansible_ssh_common_args",
                 f"{options} -o ProxyCommand='ssh -i {key} {options} -p {ssh['port']} -W %h:%p {ssh['jump_user']}@{bastions[cloud]}'",
+            )
+
+        if "k3s" in config:
+            network = ipaddress.ip_network(config["network"]["gcp"]["cidr"])
+            self.inventory.set_variable(
+                "all", "k3s_api_address", str(network[config["k3s"]["load_balancer"]["host_number"]])
             )
 
         cloudsql = http.get(f"https://sqladmin.googleapis.com/v1/projects/{project}/instances/{prefix}-db")

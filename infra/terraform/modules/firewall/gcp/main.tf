@@ -46,7 +46,7 @@ resource "google_compute_firewall" "rule" {
   target_tags   = tolist(setintersection(each.value.to, var.vms))
 
   allow {
-    protocol = "tcp"
+    protocol = lookup(each.value, "protocol", "tcp")
     ports    = each.value.ports
   }
 }

@@ -1,0 +1,8 @@
+---
+k3s_role: "{{ vms.instances[inventory_hostname].role }}"
+k3s_first_server: "{{ groups['k3s_server'] | first }}"
+k3s_service: "{{ 'k3s' if k3s_role == 'server' else 'k3s-agent' }}"
+k3s_install_script_url: https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s.version | urlencode }}/install.sh
+k3s_install_script: /usr/local/lib/weather-forecast/k3s-install.sh
+k3s_token_file: /var/lib/rancher/k3s/server/token
+k3s_python: /opt/weather-forecast/kubernetes-venv

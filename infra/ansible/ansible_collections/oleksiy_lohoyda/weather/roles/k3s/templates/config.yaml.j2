@@ -1,0 +1,17 @@
+node-name: {{ inventory_hostname }}
+node-ip: {{ ansible_host }}
+{% if k3s_role == 'server' %}
+{% if inventory_hostname == k3s_first_server %}
+cluster-init: true
+{% else %}
+server: https://{{ hostvars[k3s_first_server].ansible_host }}:{{ k3s.api_port }}
+token: {{ k3s_token }}
+{% endif %}
+tls-san:
+  - {{ k3s_api_address }}
+node-taint:
+  - CriticalAddonsOnly=true:NoExecute
+{% else %}
+server: https://{{ k3s_api_address }}:{{ k3s.api_port }}
+token: {{ k3s_token }}
+{% endif %}
