@@ -57,3 +57,13 @@
     - "{{ lookup('env', 'WEATHER_CONFIG') or lookup('env', 'HOME') ~ '/.config/weather-forecast/deployment.json' }}"
   roles:
     - oleksiy_lohoyda.weather.images
+
+- name: Deploy the application to k3s
+  hosts: k3s_server[0]
+  become: true
+  vars_files:
+    - "{{ lookup('env', 'WEATHER_CONFIG') or lookup('env', 'HOME') ~ '/.config/weather-forecast/deployment.json' }}"
+  roles:
+    - oleksiy_lohoyda.weather.database
+    - oleksiy_lohoyda.weather.cert_manager
+    - oleksiy_lohoyda.weather.app

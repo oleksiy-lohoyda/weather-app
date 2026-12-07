@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: cert_manager
+  namespace: oleksiy_lohoyda
+  author: Oleksiy Lohoyda
+  description: Installs cert-manager and a Let's Encrypt issuer that answers DNS-01 challenges through Cloudflare.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags: []
+dependencies: []

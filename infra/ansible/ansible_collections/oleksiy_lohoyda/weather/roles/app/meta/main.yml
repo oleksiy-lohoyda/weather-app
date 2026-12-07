@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: app
+  namespace: oleksiy_lohoyda
+  author: Oleksiy Lohoyda
+  description: Runs history, fetcher, ui and the tunnel connector in k3s from plain manifests.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags: []
+dependencies: []

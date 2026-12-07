@@ -1,0 +1,66 @@
+---
+- name: Check the database
+  ansible.builtin.assert:
+    that:
+      - app.database == 'cloudsql'
+      - app.backend == 'postgres'
+      - cloudsql_private_ip is truthy
+    fail_msg: The application in k3s needs app.database cloudsql, app.backend postgres and a running Cloud SQL instance.
+
+- name: Read the tunnel token
+  ansible.builtin.include_role:
+    name: oleksiy_lohoyda.weather.container
+    tasks_from: cloudflared.yml
+  when: site.serve_from == 'k3s'
+
+- name: Apply the manifests
+  vars:
+    ansible_python_interpreter: "{{ app_python }}/bin/python"
+  module_defaults:
+    group/kubernetes.core.k8s:
+      kubeconfig: "{{ app_kubeconfig }}"
+  block:
+    - name: Create the namespace
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ k3s.namespace }}"
+
+    - name: Store the database URLs
+      kubernetes.core.k8s:
+        namespace: "{{ k3s.namespace }}"
+        template: database-secret.yaml.j2
+      no_log: true
+
+    - name: Run history, fetcher and ui
+      kubernetes.core.k8s:
+        namespace: "{{ k3s.namespace }}"
+        template: "{{ item }}.yaml.j2"
+      loop:
+        - history
+        - fetcher
+        - ui
+
+    - name: Wait for history, fetcher and ui
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: "{{ k3s.namespace }}"
+        name: "{{ item }}"
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 300
+      loop:
+        - history
+        - fetcher
+        - ui
+
+    - name: Run the tunnel connector
+      kubernetes.core.k8s:
+        namespace: "{{ k3s.namespace }}"
+        template: cloudflared.yaml.j2
+        state: "{{ 'present' if site.serve_from == 'k3s' else 'absent' }}"
+      no_log: true

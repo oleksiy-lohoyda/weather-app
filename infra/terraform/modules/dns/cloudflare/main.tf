@@ -18,9 +18,12 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "site" {
     ingress = [
       {
         hostname = var.config.site.domain
-        service  = "https://localhost:443"
+        service = (var.config.site.serve_from == "k3s"
+          ? "https://traefik.kube-system.svc.cluster.local:443"
+        : "https://localhost:443")
         origin_request = {
           origin_server_name = var.config.site.domain
+          no_tls_verify      = var.config.site.letsencrypt_staging
         }
       },
       {

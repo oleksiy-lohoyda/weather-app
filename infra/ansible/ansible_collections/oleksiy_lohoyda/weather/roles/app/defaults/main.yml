@@ -1,0 +1,10 @@
+---
+app_kubeconfig: /etc/rancher/k3s/k3s.yaml
+app_python: /opt/weather-forecast/kubernetes-venv
+app_secret_command: "gcloud secrets versions access latest --project={{ lookup('env', 'PROJECT_ID') }} --secret={{ project.prefix }}-"
+app_history_password: "{{ lookup('pipe', app_secret_command ~ 'db-password') }}"
+app_fetcher_password: "{{ lookup('pipe', app_secret_command ~ 'fetcher-db-password') }}"
+app_database_address: "{{ cloudsql_private_ip }}:5432/{{ app.database_name }}?sslmode=require"
+app_images: "{{ hostvars['localhost'].images_refs }}"
+app_cloudflared_image: "{{ app.services.cloudflared.image | default('cloudflare/cloudflared:2026.10.7') }}"
+app_tls_secret: ui-tls{{ '-staging' if site.letsencrypt_staging | bool else '' }}

@@ -28,6 +28,8 @@ ansible-playbook oleksiy_lohoyda.weather.site
 | `ops_agent` | role | Google Cloud Ops Agent |
 | `k3s` | role | k3s of the config version as a server or an agent: the first server starts the cluster, the other servers join it by its address, agents join through the API load balancer; stops on a version change unless run with `--tags k3s_upgrade` |
 | `images` | role | builds `fetcher`, `history` and `ui`, tags them by image ID and pushes them to Artifact Registry |
+| `cert_manager` | role | cert-manager of the config version and the `letsencrypt` ClusterIssuer that answers DNS-01 challenges through Cloudflare; `site.letsencrypt_staging` picks the staging or the production server |
+| `app` | role | runs `history`, `fetcher`, `ui` and, when `site.serve_from` is `k3s`, the Cloudflare Tunnel connector in k3s from plain manifests with `kubernetes.core.k8s`; the database URLs go to a Secret, and `ui` sits behind a Traefik Ingress with a certificate from cert-manager |
 | `docker` | role | Docker with the VPC MTU |
 | `container` | role | one application container, chosen by `container_service` |
 | `database` | role | PGMQ, hstore, migrations, roles and grants |

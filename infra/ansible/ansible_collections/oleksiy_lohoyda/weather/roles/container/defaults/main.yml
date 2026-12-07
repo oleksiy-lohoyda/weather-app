@@ -3,7 +3,8 @@ container_service: ""
 container_vm: "{{ app.services[container_service].vm | default(site.vm) }}"
 container_enabled: >-
   {{ (container_service != 'postgres' or app.database == 'vm')
-     and (container_service not in ['rabbitmq', 'redis'] or app.backend == 'rabbitmq_redis') }}
+     and (container_service not in ['rabbitmq', 'redis'] or app.backend == 'rabbitmq_redis')
+     and (container_service != 'cloudflared' or site.serve_from == 'vms') }}
 container_spec: "{{ container_specs[container_service] }}"
 container_image: "{{ app.services[container_service].image | default(container_spec.image | default('')) }}"
 container_command: "{{ app.services[container_service].command | default(container_spec.command | default(omit)) }}"

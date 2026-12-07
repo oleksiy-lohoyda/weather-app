@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: history
+  labels:
+    app: history
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: history
+  template:
+    metadata:
+      labels:
+        app: history
+    spec:
+      containers:
+        - name: history
+          image: {{ app_images.history }}
+          env:
+            - name: WEATHER_BACKEND
+              value: "{{ app.backend }}"
+            - name: HISTORY_ADDR
+              value: "0.0.0.0:8002"
+            - name: HISTORY_SERVE_UI
+              value: "false"
+            - name: SESSION_COOKIE_SECURE
+              value: "{{ app.session_cookie_secure | string | lower }}"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: weather-database
+                  key: history
+          ports:
+            - containerPort: 8002
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: history
+spec:
+  selector:
+    app: history
+  ports:
+    - port: 8002
+      targetPort: 8002

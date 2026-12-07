@@ -1,0 +1,9 @@
+---
+cert_manager_kubeconfig: /etc/rancher/k3s/k3s.yaml
+cert_manager_python: /opt/weather-forecast/kubernetes-venv
+cert_manager_manifest_url: https://github.com/cert-manager/cert-manager/releases/download/{{ k3s.cert_manager }}/cert-manager.yaml
+cert_manager_manifest: /usr/local/lib/weather-forecast/cert-manager-{{ k3s.cert_manager }}.yaml
+cert_manager_cloudflare_token: "{{ lookup('pipe', 'gcloud secrets versions access latest --project=' ~ lookup('env', 'PROJECT_ID') ~ ' --secret=' ~ project.prefix ~ '-cloudflare-api-token') }}"
+cert_manager_acme_server: >-
+  {{ 'https://acme-staging-v02.api.letsencrypt.org/directory' if site.letsencrypt_staging | bool
+     else 'https://acme-v02.api.letsencrypt.org/directory' }}

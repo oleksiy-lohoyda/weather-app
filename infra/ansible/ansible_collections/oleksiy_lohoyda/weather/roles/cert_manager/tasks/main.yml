@@ -1,0 +1,67 @@
+---
+- name: Download the cert-manager manifest of the config version
+  ansible.builtin.get_url:
+    url: "{{ cert_manager_manifest_url }}"
+    dest: "{{ cert_manager_manifest }}"
+    mode: "0644"
+
+- name: Install cert-manager and its issuer
+  vars:
+    ansible_python_interpreter: "{{ cert_manager_python }}/bin/python"
+  module_defaults:
+    group/kubernetes.core.k8s:
+      kubeconfig: "{{ cert_manager_kubeconfig }}"
+  block:
+    - name: Apply the cert-manager manifest
+      kubernetes.core.k8s:
+        src: "{{ cert_manager_manifest }}"
+        apply: true
+        server_side_apply:
+          field_manager: weather-ansible
+
+    - name: Wait for cert-manager
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: cert-manager
+        name: "{{ item }}"
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 300
+      loop:
+        - cert-manager
+        - cert-manager-cainjector
+        - cert-manager-webhook
+
+    - name: Store the Cloudflare token
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: cloudflare-api-token
+            namespace: cert-manager
+          type: Opaque
+          stringData:
+            token: "{{ cert_manager_cloudflare_token }}"
+      no_log: true
+
+    - name: Create the Let's Encrypt issuer
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: cert-manager.io/v1
+          kind: ClusterIssuer
+          metadata:
+            name: letsencrypt
+          spec:
+            acme:
+              server: "{{ cert_manager_acme_server }}"
+              privateKeySecretRef:
+                name: letsencrypt-account
+              solvers:
+                - dns01:
+                    cloudflare:
+                      apiTokenSecretRef:
+                        name: cloudflare-api-token
+                        key: token

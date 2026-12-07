@@ -2,6 +2,7 @@ resource "google_compute_global_address" "peering" {
   name          = "${var.config.project.prefix}-cloudsql-peering"
   purpose       = "VPC_PEERING"
   address_type  = "INTERNAL"
+  address       = try(var.config.cloudsql.peering_address, null)
   prefix_length = try(var.config.cloudsql.peering_prefix_length, 20)
   network       = var.network_id
 }
