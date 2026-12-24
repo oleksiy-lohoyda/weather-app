@@ -11,4 +11,5 @@ dependencies:
   ansible.utils: ">=5.0.0"
   community.docker: ">=4.0.0"
   community.postgresql: ">=3.0.0"
+  kubernetes.core: ">=6.0.0"
 repository: https://github.com/ua-academy-projects/uzhorod-dream-team
