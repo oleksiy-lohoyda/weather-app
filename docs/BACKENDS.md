@@ -6,6 +6,10 @@ Two independent config settings describe the deployment:
   passes it to Fetcher and History as `WEATHER_BACKEND`.
 - `app.database` selects where PostgreSQL runs.
 
+The k3s deployment supports only `postgres` with `cloudsql`; with other values the
+`app` role stops the run. The other combinations apply to the containers on the
+VMs and need `site.serve_from` set to `vms`.
+
 | `app.backend` | Queue | Preferences |
 | --- | --- | --- |
 | `postgres` | PGMQ in PostgreSQL | hstore + TTL in PostgreSQL |
@@ -45,7 +49,9 @@ A random value can be generated with `openssl rand -hex 24`.
 The RabbitMQ and Redis addresses are not secrets: Ansible builds them from the
 addresses of the VMs in `app.services.<name>.vm`. Changing a password in
 Secret Manager and running the playbook again updates the role or user and
-restarts only the containers that use it.
+restarts only the containers that use it. In k3s the playbook updates the Secret,
+but running pods keep the old value until
+`kubectl -n weather rollout restart deploy/history deploy/fetcher`.
 
 ## RabbitMQ and Redis
 
@@ -98,7 +104,7 @@ ssh gcp-tf-db 'sudo docker ps --format "table {{.Names}}\t{{.Status}}"'
 Start a collection through the public site:
 
 ```bash
-curl -i -X POST https://app.weather-lab.pp.ua/api/collect
+curl -i -X POST "https://<site.domain>/api/collect"
 ```
 
 Use the returned `request_id` with `/api/jobs/<request_id>` and wait for

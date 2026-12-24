@@ -1,0 +1,535 @@
+{
+  "project": {
+    "name": "Weather Forecast",
+    "prefix": "tf-weather",
+    "cloud": "gcp"
+  },
+  "location": {
+    "gcp": {
+      "region": "europe-north2",
+      "zone": "europe-north2-a"
+    },
+    "aws": {
+      "region": "eu-north-1",
+      "zone": "eu-north-1a"
+    }
+  },
+  "network": {
+    "gcp": {
+      "cidr": "192.168.56.0/24",
+      "mtu": 1460
+    },
+    "aws": {
+      "cidr": "192.168.57.0/24",
+      "mtu": 1500
+    }
+  },
+  "bootstrap": {
+    "apis": [
+      "compute.googleapis.com",
+      "iam.googleapis.com",
+      "cloudresourcemanager.googleapis.com",
+      "serviceusage.googleapis.com",
+      "storage.googleapis.com",
+      "secretmanager.googleapis.com",
+      "sqladmin.googleapis.com",
+      "servicenetworking.googleapis.com",
+      "logging.googleapis.com",
+      "monitoring.googleapis.com",
+      "artifactregistry.googleapis.com"
+    ],
+    "terraform_sa": {
+      "name": "terraform",
+      "roles": [
+        "roles/compute.admin",
+        "roles/iam.serviceAccountAdmin",
+        "roles/iam.serviceAccountUser",
+        "roles/resourcemanager.projectIamAdmin",
+        "roles/secretmanager.admin",
+        "roles/cloudsql.admin",
+        "roles/servicenetworking.networksAdmin",
+        "roles/monitoring.editor",
+        "roles/logging.configWriter",
+        "roles/artifactregistry.admin"
+      ]
+    },
+    "state": {
+      "prefix": "weather-forecast"
+    },
+    "aws_terraform_user": {
+      "name": "weather-terraform",
+      "profile": "weather-terraform",
+      "policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "Compute",
+            "Effect": "Allow",
+            "Action": "ec2:*",
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "aws:RequestedRegion": "eu-north-1"
+              }
+            }
+          },
+          {
+            "Sid": "VmRoles",
+            "Effect": "Allow",
+            "Action": [
+              "iam:CreateRole",
+              "iam:DeleteRole",
+              "iam:GetRole",
+              "iam:TagRole",
+              "iam:UntagRole",
+              "iam:UpdateAssumeRolePolicy",
+              "iam:ListRolePolicies",
+              "iam:ListAttachedRolePolicies",
+              "iam:PutRolePolicy",
+              "iam:GetRolePolicy",
+              "iam:DeleteRolePolicy",
+              "iam:ListInstanceProfilesForRole",
+              "iam:CreateInstanceProfile",
+              "iam:DeleteInstanceProfile",
+              "iam:GetInstanceProfile",
+              "iam:TagInstanceProfile",
+              "iam:UntagInstanceProfile",
+              "iam:AddRoleToInstanceProfile",
+              "iam:RemoveRoleFromInstanceProfile"
+            ],
+            "Resource": [
+              "arn:aws:iam::*:role/tf-weather-*",
+              "arn:aws:iam::*:instance-profile/tf-weather-*"
+            ]
+          },
+          {
+            "Sid": "PassVmRoles",
+            "Effect": "Allow",
+            "Action": "iam:PassRole",
+            "Resource": "arn:aws:iam::*:role/tf-weather-*",
+            "Condition": {
+              "StringEquals": {
+                "iam:PassedToService": "ec2.amazonaws.com"
+              }
+            }
+          },
+          {
+            "Sid": "Secrets",
+            "Effect": "Allow",
+            "Action": "secretsmanager:*",
+            "Resource": "arn:aws:secretsmanager:eu-north-1:*:secret:tf-weather-*"
+          }
+        ]
+      }
+    }
+  },
+  "firewall": {
+    "admin_ranges": [
+      "203.0.113.10/32"
+    ],
+    "rules": {
+      "postgres": {
+        "from": [
+          "history",
+          "fetcher"
+        ],
+        "to": [
+          "db"
+        ],
+        "ports": [
+          5432
+        ]
+      },
+      "rabbitmq": {
+        "from": [
+          "history",
+          "fetcher"
+        ],
+        "to": [
+          "db"
+        ],
+        "ports": [
+          5672
+        ]
+      },
+      "redis": {
+        "from": [
+          "history"
+        ],
+        "to": [
+          "db"
+        ],
+        "ports": [
+          6379
+        ]
+      },
+      "history-api": {
+        "from": [
+          "ui"
+        ],
+        "to": [
+          "history"
+        ],
+        "ports": [
+          8002
+        ]
+      },
+      "k3s-api": {
+        "from": [
+          "k3s-server-1",
+          "k3s-server-2",
+          "k3s-server-3",
+          "k3s-agent-1"
+        ],
+        "to": [
+          "k3s-server-1",
+          "k3s-server-2",
+          "k3s-server-3"
+        ],
+        "ports": [
+          6443
+        ]
+      },
+      "k3s-etcd": {
+        "from": [
+          "k3s-server-1",
+          "k3s-server-2",
+          "k3s-server-3"
+        ],
+        "to": [
+          "k3s-server-1",
+          "k3s-server-2",
+          "k3s-server-3"
+        ],
+        "ports": [
+          2379,
+          2380
+        ]
+      },
+      "k3s-kubelet": {
+        "from": [
+          "k3s-server-1",
+          "k3s-server-2",
+          "k3s-server-3",
+          "k3s-agent-1"
+        ],
+        "to": [
+          "k3s-server-1",
+          "k3s-server-2",
+          "k3s-server-3",
+          "k3s-agent-1"
+        ],
+        "ports": [
+          10250
+        ]
+      },
+      "k3s-flannel": {
+        "from": [
+          "k3s-server-1",
+          "k3s-server-2",
+          "k3s-server-3",
+          "k3s-agent-1"
+        ],
+        "to": [
+          "k3s-server-1",
+          "k3s-server-2",
+          "k3s-server-3",
+          "k3s-agent-1"
+        ],
+        "ports": [
+          8472
+        ],
+        "protocol": "udp"
+      }
+    }
+  },
+  "service_accounts": {
+    "bastion": {
+      "roles": [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter"
+      ]
+    },
+    "db": {
+      "roles": [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter"
+      ]
+    },
+    "fetcher": {
+      "roles": [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter"
+      ]
+    },
+    "history": {
+      "roles": [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter"
+      ]
+    },
+    "ui": {
+      "roles": [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter"
+      ]
+    },
+    "k3s-server-1": {
+      "roles": [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter"
+      ]
+    },
+    "k3s-server-2": {
+      "roles": [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter"
+      ]
+    },
+    "k3s-server-3": {
+      "roles": [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter"
+      ]
+    },
+    "k3s-agent-1": {
+      "roles": [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter"
+      ]
+    }
+  },
+  "secrets": {
+    "postgres-admin-password": {
+      "accessors": []
+    },
+    "db-password": {
+      "accessors": [
+        "history"
+      ]
+    },
+    "fetcher-db-password": {
+      "accessors": [
+        "fetcher"
+      ]
+    },
+    "rabbitmq-password": {
+      "accessors": [
+        "db",
+        "history",
+        "fetcher"
+      ]
+    },
+    "redis-password": {
+      "accessors": [
+        "db",
+        "history"
+      ]
+    },
+    "cloudflare-api-token": {
+      "accessors": [
+        "ui"
+      ]
+    },
+    "tailscale-auth-key": {
+      "accessors": [
+        "bastion"
+      ],
+      "aws_copy": true
+    }
+  },
+  "registry": {
+    "repository": "weather",
+    "public_read": true
+  },
+  "k3s": {
+    "version": "v1.37.2+k3s1",
+    "namespace": "weather",
+    "pod_network": "10.42.0.0/16",
+    "python_kubernetes": "37.0.3",
+    "cert_manager": "v1.21.3",
+    "api_port": 6443,
+    "load_balancer": {
+      "host_number": 30,
+      "health_check_ranges": [
+        "35.191.0.0/16",
+        "130.211.0.0/22"
+      ]
+    }
+  },
+  "vpn": {
+    "tailscale": {
+      "tag": "tag:weather-bastion",
+      "port": 41641,
+      "auth_secret": "tailscale-auth-key"
+    }
+  },
+  "vms": {
+    "sizes": {
+      "micro": {
+        "gcp": "e2-micro",
+        "aws": "t3.micro"
+      },
+      "small": {
+        "gcp": "e2-small",
+        "aws": "t3.small"
+      },
+      "medium": {
+        "gcp": "e2-medium",
+        "aws": "t3.medium"
+      }
+    },
+    "images": {
+      "ubuntu": {
+        "gcp": "ubuntu-os-cloud/ubuntu-2404-lts-amd64",
+        "aws": {
+          "owner": "099720109477",
+          "name": "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"
+        }
+      }
+    },
+    "disk_types": {
+      "balanced": {
+        "gcp": "pd-balanced",
+        "aws": "gp3"
+      }
+    },
+    "defaults": {
+      "size": "micro",
+      "image": "ubuntu",
+      "disk_type": "balanced",
+      "boot_disk_gb": 10,
+      "disks": []
+    },
+    "instances": {
+      "db": {
+        "host_number": 11,
+        "size": "small",
+        "only_for": {
+          "database": "vm",
+          "backend": "rabbitmq_redis"
+        }
+      },
+      "fetcher": {
+        "host_number": 12
+      },
+      "history": {
+        "host_number": 13,
+        "size": "small",
+        "boot_disk_gb": 12
+      },
+      "ui": {
+        "host_number": 14
+      },
+      "k3s-server-1": {
+        "host_number": 21,
+        "size": "medium",
+        "boot_disk_gb": 20,
+        "role": "server"
+      },
+      "k3s-server-2": {
+        "host_number": 22,
+        "size": "medium",
+        "boot_disk_gb": 20,
+        "role": "server"
+      },
+      "k3s-server-3": {
+        "host_number": 23,
+        "size": "medium",
+        "boot_disk_gb": 20,
+        "role": "server"
+      },
+      "k3s-agent-1": {
+        "host_number": 31,
+        "size": "medium",
+        "boot_disk_gb": 20,
+        "role": "agent"
+      }
+    }
+  },
+  "cloudsql": {
+    "version": "POSTGRES_18",
+    "edition": "ENTERPRISE",
+    "tier": "db-f1-micro",
+    "disk_gb": 10,
+    "peering_address": "172.20.0.0",
+    "peering_prefix_length": 20,
+    "deletion_protection": false
+  },
+  "site": {
+    "vm": "ui",
+    "serve_from": "k3s",
+    "domain": "weather.example.com",
+    "dns_zone": "example.com",
+    "letsencrypt_staging": false
+  },
+  "app": {
+    "backend": "postgres",
+    "database": "cloudsql",
+    "database_name": "weather_history",
+    "session_cookie_secure": true,
+    "services": {
+      "postgres": {
+        "vm": "db"
+      },
+      "rabbitmq": {
+        "vm": "db",
+        "image": "rabbitmq:4.3.7-alpine"
+      },
+      "redis": {
+        "vm": "db",
+        "image": "redis:8.10.3-alpine"
+      },
+      "certbot": {
+        "vm": "ui",
+        "image": "certbot/dns-cloudflare:v5.9.0"
+      },
+      "fetcher": {
+        "vm": "fetcher"
+      },
+      "history": {
+        "vm": "history"
+      },
+      "ui": {
+        "vm": "ui"
+      }
+    }
+  },
+  "monitoring": {
+    "uptime_checks": {
+      "site": "/",
+      "api": "/api/latest"
+    },
+    "alerts": {
+      "cpu": {
+        "type": "vm_metric",
+        "metric": "cpu",
+        "above": 80
+      },
+      "memory": {
+        "type": "vm_metric",
+        "metric": "memory",
+        "above": 85
+      },
+      "disk": {
+        "type": "vm_metric",
+        "metric": "disk",
+        "above": 80
+      },
+      "errors": {
+        "type": "error_share",
+        "above": 5
+      },
+      "uptime": {
+        "type": "uptime"
+      }
+    }
+  },
+  "ssh": {
+    "port": 22043,
+    "jump_user": "jump",
+    "public_keys": {
+      "alice": "ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY alice@example.com"
+    }
+  }
+}

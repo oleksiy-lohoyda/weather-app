@@ -1,18 +1,21 @@
 # oleksiy_lohoyda.weather
 
-Configures the Weather Forecast VMs on Google Cloud and deploys the application.
+Configures the Weather Forecast VMs in Google Cloud and AWS and deploys the
+application to k3s and to Docker containers.
 Terraform creates the VMs; this collection configures them.
 
 ## Requirements
 
-- `sudo apt install ansible python3-jsonschema python3-google-auth`
+- Python packages from `infra/requirements.txt`
+- Ansible collections from `infra/ansible/requirements.yml`
 - Docker and the `gcloud` CLI on the operator machine
-- `~/.config/weather-forecast/local.env` with `PROJECT_ID` and `GOOGLE_APPLICATION_CREDENTIALS`
+- `~/.config/weather-forecast/local.env` with `PROJECT_ID`, `GOOGLE_APPLICATION_CREDENTIALS` and, for VMs in AWS, `AWS_PROFILE`
+- `deployment.json` and `deployment.schema.json` in the same directory
 
 ## Run
 
 ```bash
-cd weather-forecast/infra/ansible
+cd infra/ansible
 set -a; source ~/.config/weather-forecast/local.env; set +a
 ansible-playbook oleksiy_lohoyda.weather.site
 ```

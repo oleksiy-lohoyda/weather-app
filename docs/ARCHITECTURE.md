@@ -1,32 +1,49 @@
 # Weather Forecast Architecture
 
-The application runs on Ubuntu 24.04 VMs in Google Cloud. PostgreSQL runs on a
-Cloud SQL instance or in a container on the `db` VM, as set by `app.database`.
-A bootstrap script prepares the project once.
-Terraform creates the network, firewall rules, service accounts, secrets, VMs,
-Cloud SQL and the DNS record. cloud-init sets up SSH on each VM and the NAT
-gateway on Bastion on their first boot. The Ansible collection
-`oleksiy_lohoyda.weather` in `infra/ansible` configures the nodes, builds the
-Docker images on the operator's machine, copies them to the VMs, prepares the
-database and starts the containers. Docker Compose is not used.
+The application runs in Google Cloud on Ubuntu 24.04 VMs, and any VM can be
+moved to AWS in the config. It is deployed in two ways by the same playbook:
+
+- in a **k3s** cluster (three servers and an agent), from plain manifests;
+- in **Docker containers** on separate `fetcher`, `history` and `ui` VMs.
+
+`site.serve_from` (`k3s` or `vms`) selects which of them receives the public
+traffic. PostgreSQL runs on Cloud SQL or in a container on the `db` VM, as set
+by `app.database`; k3s works only with Cloud SQL and the `postgres` backend.
+
+A bootstrap script prepares each cloud once. Terraform creates the network,
+firewall rules, service accounts, secrets, VMs, bastions, the k3s API load
+balancer, the image registry, Cloud SQL, monitoring and the Cloudflare Tunnel.
+cloud-init sets up SSH on each VM, and NAT and Tailscale on the bastions, on
+first boot. The Ansible collection `oleksiy_lohoyda.weather` in `infra/ansible`
+does the rest.
 
 ## Components
 
-| Component | Address | Size | Ports | Responsibility |
-| --- | --- | --- | --- | --- |
-| `bastion` VM | `192.168.56.10` + static public IP | e2-micro | 22043 | SSH jump host and outbound NAT for the other VMs |
-| `db` VM | `192.168.56.11` | e2-small | 5432, 5672, 6379 | PostgreSQL when `app.database` is `vm`; RabbitMQ and Redis when `app.backend` is `rabbitmq_redis`; not created with `postgres` and `cloudsql` |
-| `fetcher` VM | `192.168.56.12` | e2-micro | none published | Python Fetcher and queue worker |
-| `history` VM | `192.168.56.13` | e2-small | 8002 | Go API, timers, queue consumer, database writer; runs database maintenance |
-| `ui` VM | `192.168.56.14` + static public IP | e2-micro | 80, 443 | Nginx with TLS (Let's Encrypt), the static UI, proxies `/api/` to History |
-| `tf-weather-db` Cloud SQL | private IP from the peering range | PostgreSQL 18, `db-f1-micro` | 5432 | Weather data, jobs, PGMQ queues, preferences; created only when `app.database` is `cloudsql` |
+Addresses are the host numbers from the config in the Google Cloud network
+`192.168.56.0/24`; the AWS network is `192.168.57.0/24`.
 
-The site is public at `https://app.weather-lab.pp.ua` (`site.domain`)
-and is served by `ui`. Bastion is the separate entry point for administration
-over SSH. The other VMs have no public addresses and reach the internet
-through Bastion. Cloud SQL has no public address at all.
+| Component | Host | Size | Ports | Responsibility |
+| --- | --- | --- | --- | --- |
+| `bastion` VM, one per cloud in use | 10 + public IP | micro | 22043, udp 41641 | SSH jump host, outbound NAT, Tailscale subnet router |
+| `db` VM | 11 | small | 5432, 5672, 6379 | PostgreSQL when `app.database` is `vm`; RabbitMQ and Redis when `app.backend` is `rabbitmq_redis`; not created with `postgres` and `cloudsql` |
+| `fetcher` VM | 12 | micro | none open | Python Fetcher and queue worker |
+| `history` VM | 13 | small | 8002 | Go API, timers, queue consumer, database writer |
+| `ui` VM | 14 | micro | none open | Nginx with TLS, the static UI, proxy of `/api/` to History; `cloudflared` when `site.serve_from` is `vms` |
+| `k3s-server-1..3` VMs | 21-23 | medium | 6443, 2379-2380, 10250, udp 8472 | k3s control plane with embedded etcd, tainted so that application pods do not run there |
+| `k3s-agent-1` VM | 31 | medium | 10250, udp 8472 | k3s node for the application pods |
+| k3s API load balancer | 30 | internal | 6443 | One address of the API of all servers |
+| `tf-weather-db` Cloud SQL | peering range | `db-f1-micro` | 5432 | PostgreSQL 18: weather data, jobs, PGMQ queues, preferences; created only when `app.database` is `cloudsql` |
+| Artifact Registry | | | | Images of `fetcher`, `history` and `ui` for k3s |
+
+The site is public at `https://<site.domain>` through a Cloudflare Tunnel.
+Only the bastions have public addresses; the other VMs reach the internet
+through the bastion of their cloud. Cloud SQL has no public address.
 
 ## Data flow
+
+Visitors reach the site through Cloudflare. In k3s the path is
+Cloudflare Tunnel -> `cloudflared` pod -> Traefik Ingress (TLS) -> `ui` pod.
+On the VMs `cloudflared` passes requests to Nginx on the `ui` VM.
 
 The browser sends requests only to Nginx. Nginx serves the static UI and
 proxies `/api/` to History. History never calls Fetcher directly.
@@ -78,12 +95,12 @@ PostgreSQL (database `weather_history`, `app.database_name`) contains:
 The `(city, weather_time)` key prevents duplicate current-weather rows. A
 repeated collection updates the existing row and its `fetched_at` value.
 
-Cloud SQL does not offer PGMQ as an extension, so PGMQ 1.13.0 is installed
-with its SQL-only script (`pgmq.sql`, shipped in the `weather-postgres`
-image), and the `db` VM uses the same script. It is installed once, when the
-`pgmq` schema does not exist yet; upgrading PGMQ needs a manual migration.
-`hstore` is a supported Cloud SQL extension. Cloud SQL takes daily automatic
-backups; the PostgreSQL container on `db` has none.
+Cloud SQL does not offer PGMQ as an extension, so the `database` role installs
+PGMQ 1.13.0 from its SQL-only script `pgmq.sql`, downloaded with a pinned
+checksum, for both databases. It is installed once, when the `pgmq` schema does
+not exist yet; upgrading PGMQ needs a manual migration. `hstore` is a supported
+Cloud SQL extension. Cloud SQL takes daily automatic backups; the PostgreSQL
+container on `db` has none.
 
 RabbitMQ provides durable `weather.requests` and `weather.responses` queues.
 Messages are persistent, publisher confirms are enabled, and consumers use
@@ -111,13 +128,15 @@ Both application images support both modes. Switching is described in
 
 ## Configuration
 
-Nothing secret or personal is kept in the repository.
+Nothing secret is kept in the repository. `examples/` holds the config with
+placeholder values, its schema and a sample `local.env`.
 
 | Where | Content |
 | --- | --- |
-| `~/.config/weather-forecast/deployment.json` | all non-secret settings: project name and prefix, bootstrap (APIs, Terraform service account roles, state prefix, AWS Terraform user), default cloud, `location`, `network`, firewall rules, service accounts, secret names and their readers, VMs, Cloud SQL, application settings, SSH users and public keys |
-| `~/.config/weather-forecast/local.env` (mode `600`) | `PROJECT_ID`, `BILLING_ACCOUNT`, `GOOGLE_APPLICATION_CREDENTIALS` (path to the Terraform key), `AWS_PROFILE`, `WEATHER_SSH_KEY`, `WEATHER_SSH_USER` |
-| Secret Manager | passwords and the Cloudflare API token |
+| `~/.config/weather-forecast/deployment.json` | all non-secret settings: project name and prefix, bootstrap (APIs, Terraform service account roles, state prefix, AWS Terraform user), default cloud, `location`, `network`, firewall rules, service accounts, secret names and their readers, registry, k3s, VPN, VMs, Cloud SQL, site, application settings, monitoring, SSH users and public keys |
+| `~/.config/weather-forecast/deployment.schema.json` | JSON Schema of `deployment.json`, checked by the playbook |
+| `~/.config/weather-forecast/local.env` (mode `600`) | `PROJECT_ID`, `BILLING_ACCOUNT`, `GOOGLE_APPLICATION_CREDENTIALS` (path to the Terraform key), `TF_VAR_alert_email`, `AWS_PROFILE`, `WEATHER_SSH_KEY`, `WEATHER_SSH_USER` |
+| Secret Manager | passwords, the Cloudflare API token and the Tailscale OAuth client secret |
 
 `WEATHER_CONFIG` and `WEATHER_ENV` override the paths for the scripts;
 Terraform reads the config from `var.config_path`.
@@ -129,18 +148,16 @@ created only when at least one of its settings matches `app`, for example
 `{ "database": "vm", "backend": "rabbitmq_redis" }`. A VM's network is the
 network of its subnet.
 
-Optional settings may be left out of the config: the modules read them with
-`lookup` (a key of one object) or `try` (a longer path) and use a default.
-The `vms` module has its own defaults for `role` (`node`), `public_ip`
-(`false`), `disks` (`[]`) and `disk_type` (`pd-balanced`); a network's `mtu`
-defaults to 1460; Cloud SQL defaults to `ENTERPRISE`, `db-f1-micro`, 10 GB and
-deletion protection on, but its `version` must always be set. `source_ranges`
-of an external firewall rule has no default: without it GCP would open the rule
-to everyone, so a missing value stops the plan.
+Some settings are optional in the Terraform modules: Cloud SQL defaults to
+`ENTERPRISE`, `db-f1-micro`, 10 GB, a `/20` peering range and deletion
+protection on, but its `version` must always be set. `role` of a VM (`server`
+or `agent`) makes it a k3s node; a VM without it is an ordinary node.
 
-`site` describes the public site (domain, Cloudflare zone, VM with the
-reverse proxy, Let's Encrypt staging). `app.services` sets the VM and, for third-party
-images, the image of each service.
+`site` describes the public site: domain, Cloudflare zone, `serve_from`, the VM
+with the reverse proxy and Let's Encrypt staging. `k3s` sets the versions of
+k3s, cert-manager and the Kubernetes Python client, the namespace, the pod
+network and the API load balancer. `app.services` sets the VM and, for
+third-party images, the image of each service.
 
 ## Bootstrap
 
@@ -156,8 +173,8 @@ account (`gcloud auth login`) and is safe to repeat. It:
    `roles/storage.objectAdmin` on it;
 5. creates a key for the service account at `GOOGLE_APPLICATION_CREDENTIALS`
    (mode `600`) if the file is missing or empty;
-6. runs `terraform init` with the GCS backend under that key, migrating a local
-   state if there is one.
+6. runs `terraform init -reconfigure` with the GCS backend under that key; with
+   `MIGRATE_STATE=true` it migrates the existing state instead.
 
 Organizations created by Google enforce
 `iam.disableServiceAccountKeyCreation`. The constraint has to be turned off for
@@ -167,38 +184,39 @@ the project once (Organization Policies) before step 5 can succeed.
 
 `infra/terraform/` is the root module. `providers.tf` reads the config once,
 sets the project (`TF_VAR_project_id`), region and zone, and declares the GCS
-backend. `main.tf` passes the whole config to nine local modules and wires
+backend. `main.tf` passes the whole config to eleven local modules and wires
 their outputs together:
 
 ```text
 clouds.tf: local.vm_clouds (the cloud of every VM)
 
-network ──► firewall ──security groups──► bastion, vms ◄──emails, instance profiles── service_accounts ──emails──► secrets
-   └──GCP network──► database
-network ──subnet ranges──► bastion ──private IPs──► vms (node cloud-init)
-dns, monitoring: config only
+network ──► firewall ──security groups──► bastion, vms ◄──emails, instance profiles── service_accounts ──► secrets
+network ──► database, load_balancer
+bastion ──private IPs──► vms (node cloud-init)
+vms ──k3s servers──► load_balancer
+dns, monitoring, registry: config only
+```
 
 Every module in the root is named by its function. Its `main.tf` only decides
 which providers are needed and calls the submodules `gcp/`, `aws/` or
 `cloudflare/`, which hold the provider resources.
-```
 
 | Module | Creates |
 | --- | --- |
 | `network` | `gcp/`: the VPC (with `network.gcp.mtu`) and its subnet; `aws/`: the VPC, internet gateway, bastion and node subnets with their route tables |
 | `firewall` | SSH to the bastion from `firewall.admin_ranges`, SSH from the bastion to the nodes, node traffic to the bastion, and `firewall.rules` between VMs of one cloud: network tags in `gcp/`, security groups in `aws/` |
 | `service_accounts` | `gcp/`: one service account per entry and its project roles; `aws/`: an IAM role and instance profile per AWS VM with its `aws_policies` |
-| `secrets` | `gcp/`: one Secret Manager secret per entry in `secrets` and `secretAccessor` for each listed reader; no secret values |
-| `bastion` | in every cloud with VMs: the bastion with its public IP, its cloud-init (jump-only SSH, NAT) and the default route of the nodes through it |
+| `secrets` | `gcp/`: one Secret Manager secret per entry in `secrets` and `secretAccessor` for each listed reader; `aws/`: a Secrets Manager secret for each entry with `aws_copy` and its reader policy; no secret values |
+| `bastion` | in every cloud with VMs: the bastion with its public IP, its cloud-init (jump-only SSH, NAT, Tailscale) and the default route of the nodes through it |
 | `vms` | cloud-init user data for every VM; `gcp/` and `aws/`: the VMs and their additional disks |
-| `dns` | `cloudflare/`: the Cloudflare Tunnel `<prefix>-site`, its route from `site.domain` to `https://localhost:443` on `ui`, and the proxied CNAME record to the tunnel |
+| `dns` | `cloudflare/`: the Cloudflare Tunnel `<prefix>-site`, its route from `site.domain` to Traefik in k3s or to `https://localhost:443` on `ui`, depending on `site.serve_from`, and the proxied CNAME record to the tunnel |
 | `monitoring` | `gcp/`: the email notification channel, the log-based metric `<prefix>-nginx-responses`, uptime checks of `/` and `/api/latest`, alerts for CPU, memory, root disk, the 5xx share and uptime, and the `<prefix> overview` dashboard |
+| `load_balancer` | `gcp/`, created only when there are k3s servers in Google Cloud: the internal load balancer of the k3s API, its health check and firewall rule |
+| `registry` | `gcp/`: the Artifact Registry Docker repository, readable by everyone when `registry.public_read` is `true` |
 | `database` | `gcp/`, created only when `app.database` is `cloudsql`: the `VPC_PEERING` address range, the Service Networking connection, the Cloud SQL instance (no public IP, encrypted connections only) and the database |
 
-Each VM has the network tag of its own name. VMs without a public IP also get
-the `via-bastion` tag, which the egress route and firewall rules refer to. A
-VM with its own public IP (Bastion, UI) uses the default internet gateway, so
-replies to incoming connections leave from the address they arrived at. Ingress
+In Google Cloud each node has the network tag of its own name and the
+`via-bastion` tag, which the egress route and firewall rules refer to. Ingress
 not allowed by a rule is denied by GCP's implied rule.
 
 Each VM runs under its own service account instead of the default Compute
@@ -225,15 +243,16 @@ it once per VM:
 - **users**: Bastion gets only `jump` (no shell, keys of everyone in
   `ssh.public_keys`); nodes get a personal account with sudo for each key;
 - **files**: SSH socket on port 22043, sshd settings, and on Bastion the
-  nftables NAT rules and `net.ipv4.ip_forward = 1`;
-- **command**: `modules/vms/scripts/setup.sh bastion|node`. It checks the sshd
+  nftables NAT rules, `net.ipv4.ip_forward = 1` and the Tailscale service;
+- **command**: `scripts/setup.sh` of the `vms` or `bastion` module. It checks the sshd
   configuration (`sshd -t`) before restarting SSH. Bastion enables nftables.
 
 Everything else on the nodes is done by Ansible (see [Deployment](#deployment)).
 Bastion accepts only `jump`, so Ansible does not manage it.
 
-Changing user data does not reconfigure a running VM: Terraform updates the
-metadata, but cloud-init does not run again. Recreate the VM to apply it.
+Changing the user data of a node does not reconfigure a running VM: recreate it
+to apply the change. A bastion is replaced by Terraform when its cloud-init
+changes.
 
 ### Running Terraform
 
@@ -245,14 +264,16 @@ Secret Manager:
 ```bash
 set -a; source ~/.config/weather-forecast/local.env; set +a
 export TF_VAR_project_id=$PROJECT_ID
-export TF_VAR_alert_email=<email for alerts>
 export CLOUDFLARE_API_TOKEN=$(gcloud secrets versions access latest --secret=tf-weather-cloudflare-api-token)
 terraform -chdir=infra/terraform plan
 terraform -chdir=infra/terraform apply
 ```
 
-Outputs: `external_ips`, `internal_ips`, `secrets` (full secret names) and
-`cloudsql` (private IP and instance name, absent when `app.database` is `vm`).
+The secrets are created by Terraform and filled by hand, so on the first run set
+`CLOUDFLARE_API_TOKEN` directly.
+
+Outputs: `vm_clouds`, `bastion_ips`, `internal_ips`, `secrets` (full secret
+names), `cloudsql`, `k3s_api_address` and `registry`.
 
 ## Clouds
 
@@ -284,8 +305,7 @@ state in GCS.
   config: it uses `vms.defaults`, takes host 10 of its subnet, gets the public
   IP and becomes the default route of the nodes. Its cloud-init (jump-only
   SSH, NAT) lives in the module too.
-- Terraform modules are split by function: `network`, `firewall`,
-  `service_accounts` and `vms`. Each wrapper decides which clouds need its
+- Terraform modules are split by function. Each wrapper decides which clouds need its
   resources and calls the `gcp/` and `aws/` submodules only for them.
 - In AWS the VPC has a public subnet for the bastion (route to the internet
   gateway) and a private subnet for the nodes (route `0.0.0.0/0` to the
@@ -301,7 +321,8 @@ state in GCS.
 - The inventory plugin `cloud_vms` finds VMs in Compute Engine and in EC2 by
   the `Name` tag, sets the host variable `cloud` and reaches every node
   through the bastion of its cloud.
-- DNS, monitoring, secrets and Cloud SQL stay in Google Cloud. A secret with
+- Monitoring, the registry, the k3s API load balancer, secrets and Cloud SQL
+  stay in Google Cloud. A secret with
   `aws_copy` also gets an empty AWS Secrets Manager secret of the same name,
   readable by the AWS roles of its `accessors`.
 
@@ -337,35 +358,38 @@ auto-approves both networks as routes and allows traffic between them.
 
 | Rule | From | To | Port |
 | --- | --- | --- | --- |
-| `ext-ssh-bastion` | `source_ranges` in the config (operator address) | `bastion` | tcp 22043 |
-| `ext-web` | `source_ranges` in the config | `ui` | tcp 80, 443 |
+| `ext-ssh-bastion` | `firewall.admin_ranges` (operator address) | `bastion` | tcp 22043 |
+| `ext-tailscale` | everyone | `bastion` | udp 41641 |
 | `int-egress-gateway` | `via-bastion` | `bastion` | all |
-| `int-ssh-nodes` | `bastion` | `via-bastion`, `ui` | tcp 22043 |
+| `int-ssh-nodes` | `bastion` | `via-bastion` | tcp 22043 |
 | `int-postgres` | `history`, `fetcher` | `db` | tcp 5432 |
 | `int-rabbitmq` | `history`, `fetcher` | `db` | tcp 5672 |
 | `int-redis` | `history` | `db` | tcp 6379 |
 | `int-history-api` | `ui` | `history` | tcp 8002 |
+| `int-k3s-api` | k3s nodes | k3s servers | tcp 6443 |
+| `int-k3s-etcd` | k3s servers | k3s servers | tcp 2379, 2380 |
+| `int-k3s-kubelet` | k3s nodes | k3s nodes | tcp 10250 |
+| `int-k3s-flannel` | k3s nodes | k3s nodes | udp 8472 |
+| `int-k3s-health-check` | Google health check ranges | k3s servers | tcp 6443 |
 
-Visitors reach the site through Cloudflare Tunnel. `cloudflared` on `ui`
-connects out to Cloudflare, so requests pass the Cloudflare Web Application
+Visitors reach the site through Cloudflare Tunnel. `cloudflared` in k3s
+or on `ui` connects out to Cloudflare, so requests pass the Cloudflare Web Application
 Firewall and need no open inbound port. Ansible reads the tunnel token from
 the Cloudflare API on each run, so it is not stored in the Terraform state.
-nginx takes the visitor address from `CF-Connecting-IP` for requests from
-`cloudflared` on `127.0.0.1`, so rate limits and logs use the real client IP.
+nginx takes the visitor address from `CF-Connecting-IP` for requests from the
+pod network in k3s and from `127.0.0.1` on `ui`, so rate limits and logs use the real client IP.
 The Cloudflare API token needs the `Account / Cloudflare Tunnel / Edit`
 permission.
 
-Only the UI is open to the internet, and only on 80 and 443. Port 80 answers
-with a 308 redirect to HTTPS. Nodes without a public IP send outbound traffic
-through the route `0.0.0.0/0` (priority 800, tag `via-bastion`) to Bastion,
-which masquerades it with nftables. Bastion itself uses the default internet
-gateway. Traffic to Cloud SQL uses the more specific peering route and does not
+No web port is open to the internet. Nodes send outbound traffic through the
+route `0.0.0.0/0` (priority 800 in Google Cloud) to the bastion of their cloud,
+which masquerades it with nftables. Traffic to Cloud SQL uses the more specific peering route and does not
 pass through Bastion.
 
 SSH always goes through Bastion:
 
 ```text
-operator -> jump@<bastion public IP>:22043 -> <user>@192.168.56.11-14:22043
+operator -> jump@<bastion public IP>:22043 -> <user>@<node private IP>:22043
 ```
 
 - Bastion accepts only `jump`, password login is disabled, sessions are
@@ -405,15 +429,17 @@ set -a; source ~/.config/weather-forecast/local.env; set +a
 ansible-playbook oleksiy_lohoyda.weather.site
 ```
 
-The operator's machine needs Ansible, `python3-jsonschema`,
-`python3-google-auth`, Docker (membership in the `docker` group) and `gcloud`.
+The operator's machine needs Docker (membership in the `docker` group),
+`gcloud`, the Python packages from `infra/requirements.txt` and the Ansible
+collections from `infra/ansible/requirements.yml`.
 The run is idempotent: a repeated run with no changes reports `changed=0`.
 
 **Inventory.** The plugin `oleksiy_lohoyda.weather.cloud_vms` reads the config
-and lists the running VMs named `<prefix>-<vm>` through the Compute API, using
-`GOOGLE_APPLICATION_CREDENTIALS` and `PROJECT_ID` from `local.env`. It does
+and lists the running VMs named `<prefix>-<vm>` from Compute Engine and EC2, using
+`GOOGLE_APPLICATION_CREDENTIALS`, `PROJECT_ID` and `AWS_PROFILE` from
+`local.env`. It does
 not read the Terraform state. Hosts get the names from `vms.instances`; nodes
-are in the group `node` and are reached on port `ssh.port` through `jump` on
+are in the group `node`, k3s nodes also in `k3s` and `k3s_<role>`, and are reached on port `ssh.port` through `jump` on
 Bastion. It also sets `cloudsql_private_ip` when the Cloud SQL instance
 exists. `WEATHER_CONFIG` and `WEATHER_SSH_KEY` override the config and key
 paths.
@@ -426,30 +452,47 @@ their values in `defaults`. There are no `group_vars`.
 1. `validate_config` checks the config against `deployment.schema.json`
    from the same directory as the config and stops the run on an error.
 2. `base` upgrades packages and installs the base packages.
-3. `ops_agent` installs the Google Cloud Ops Agent.
-4. `docker` installs `docker.io` and sets its MTU from the VPC network.
-5. `container` runs one service per call: `postgres`, `rabbitmq`, `redis`,
-   then `fetcher`, `history` and `ui`. A service runs on
-   `app.services.<name>.vm`. With `image` in the config the image is pulled
-   on the VM; otherwise it is built locally from its source directory, tagged
-   with its image ID and copied to the VM only when that tag is missing there.
-   `command` in the config replaces the default command. A service that the
-   selected modes do not use is removed; its volume is kept.
-6. `database` runs on `db` (`vm` mode, through the PostgreSQL socket) or on
-   `history` (`cloudsql` mode, `sslmode=require` with the `postgres` password,
-   set with `gcloud sql users set-password` only when the login fails). It
-   installs PGMQ from its SQL file if the `pgmq` schema is missing, creates
-   `hstore`, applies each migration once (recorded in `schema_migrations`),
-   and sets the `weather_app` and `weather_fetcher` roles and privileges.
-7. `certbot` on `ui` gets a Let's Encrypt certificate for
-   `site.domain` with the DNS-01 challenge through the Cloudflare API,
-   only when it is missing from the `weather-letsencrypt` volume. With
-   `site.letsencrypt_staging: true` it uses the staging CA under a
-   separate certificate name. The systemd timer `weather-certbot-renew.timer`
-   renews it daily when needed and reloads Nginx.
+3. `ops_agent` installs the Google Cloud Ops Agent on the VMs in Google Cloud.
+4. `k3s` installs k3s of the config version, one server at a time. The first
+   server starts the cluster with embedded etcd, the others join it by its
+   address, and the agent joins through the API load balancer. A version that
+   differs from the config stops the run unless it is started with
+   `--tags k3s_upgrade`.
+5. `docker`, on the VMs outside k3s, installs `docker.io` and sets its MTU from
+   the network of the VM's cloud.
+6. `container` runs one service per call: `postgres`, `rabbitmq`, `redis`,
+   `fetcher`, `history`, `ui` and `cloudflared`. A service runs on
+   `app.services.<name>.vm`, or on `site.vm` by default. With `image` in the
+   config or the role the image is pulled on the VM; otherwise it is built
+   locally from its source directory, tagged with its image ID and copied to
+   the VM only when that tag is missing there. `command` in the config replaces
+   the default command. A service that the selected modes do not use is
+   removed; its volume is kept.
+7. `database` runs on `db` (`vm` mode, through the PostgreSQL socket) or on the
+   first k3s server (`cloudsql` mode, `sslmode=require` with the `postgres`
+   password, set with `gcloud sql users set-password` only when the login
+   fails). It installs PGMQ if the `pgmq` schema is missing, creates `hstore`,
+   applies each migration once (recorded in `schema_migrations`), and sets the
+   `weather_app` and `weather_fetcher` roles and privileges. In `cloudsql` mode
+   this happens in the last play, after the containers on the VMs.
+8. `certbot` on `ui` gets a Let's Encrypt certificate for `site.domain` with
+   the DNS-01 challenge through the Cloudflare API, only when it is missing
+   from the `weather-letsencrypt` volume. With `site.letsencrypt_staging: true`
+   it uses the staging CA under a separate certificate name. The systemd timer
+   `weather-certbot-renew.timer` renews it daily when needed and reloads Nginx.
+9. `images` builds `fetcher`, `history` and `ui` on the operator's machine, tags
+   them with their image ID and pushes them to Artifact Registry.
+10. `cert_manager` installs cert-manager in k3s and the `letsencrypt`
+    ClusterIssuer, which answers DNS-01 challenges through Cloudflare.
+11. `app` applies the manifests of `history`, `fetcher` and `ui` with
+    `kubernetes.core.k8s`, puts the database URLs in a Kubernetes Secret and
+    exposes `ui` through a Traefik Ingress with a cert-manager certificate. It
+    runs `cloudflared` when `site.serve_from` is `k3s` and removes it otherwise.
+    It stops the run unless `app.database` is `cloudsql` and `app.backend` is
+    `postgres`.
 
 Database URLs use `sslmode=require` for Cloud SQL and `sslmode=disable` for
-`db`, whose traffic stays inside the VPC. A container is replaced only when its
+`db`, whose traffic stays inside the private networks. A container is replaced only when its
 image, environment or run arguments change, and restarted when its
 configuration file changes. Containers use host networking and
 `restart_policy: unless-stopped`.
@@ -465,7 +508,8 @@ with `gcloud` under the operator's account. Secrets:
 | `fetcher-db-password` | Fetcher (`weather_fetcher`, `postgres` mode) | `fetcher` |
 | `rabbitmq-password` | RabbitMQ, History, Fetcher (`rabbitmq_redis` mode) | `db`, `history`, `fetcher` |
 | `redis-password` | Redis, History (`rabbitmq_redis` mode) | `db`, `history` |
-| `cloudflare-api-token` | Certbot on `ui`, Terraform, Ansible for the tunnel token | `ui` |
+| `cloudflare-api-token` | Certbot on `ui`, cert-manager, Terraform, Ansible for the tunnel token | `ui` |
+| `tailscale-auth-key` | Tailscale on the bastions; also in AWS Secrets Manager | `bastion` |
 
 Values are added by hand (`gcloud secrets versions add <name> --data-file=-`
 or the console) and never pass through Terraform. Passwords must contain at
@@ -483,7 +527,12 @@ Containers use Docker's default logging, read with
 system logs and metrics to Cloud Logging and Cloud Monitoring. nginx on `ui`
 writes its logs to `/var/log/weather-nginx`, and the Ops Agent sends them to
 Cloud Logging with the HTTP status in `httpRequest.status`. logrotate rotates
-them daily and keeps 7 days.
+them daily and keeps 7 days. The nginx metric and the 5xx alert use these logs,
+so they cover only the `ui` VM; the uptime checks cover the public site.
+
+Pod logs are read on a k3s server with
+`sudo k3s kubectl -n weather logs deploy/<name>`. They are not sent to Cloud
+Logging.
 
 The `container` role waits for `/health` of `history` and `fetcher` after a
 start: `history` answers 200 only when PostgreSQL responds, `fetcher` only
@@ -499,21 +548,19 @@ services/
   ui/public/              Static HTML, CSS, JavaScript
   postgres/               PostgreSQL image with PGMQ, migrations/
 infra/
-  bootstrap/              bootstrap.sh
+  requirements.txt        Python packages of the operator machine
+  bootstrap/              bootstrap.sh, bootstrap-aws.sh
   terraform/              Root module
     modules/
-      network/
-      firewall/
-      service_accounts/
-      secrets/
-      vms/                cloud-init, scripts/setup.sh, templates/
-      dns/
-      cloudsql/
-  ansible/                ansible.cfg, inventory/, collection oleksiy_lohoyda.weather
+      network/  firewall/  service_accounts/  secrets/  bastion/  vms/
+      load_balancer/  registry/  database/  dns/  monitoring/
+  ansible/                ansible.cfg, inventory/, requirements.yml, collection oleksiy_lohoyda.weather
     ansible_collections/oleksiy_lohoyda/weather/
       plugins/inventory/  cloud_vms
       playbooks/          site.yml
-      roles/              validate_config, base, ops_agent, docker, container, database, certbot
+      roles/              validate_config, base, ops_agent, k3s, docker, container, database,
+                          certbot, images, cert_manager, app
+examples/                 Sample config, JSON Schema, local.env
 docs/                     Project documentation
 ```
 
@@ -524,4 +571,4 @@ From the project root, run Python tests with
 `python -m fetcher` from `services/fetcher/` and `go run ./cmd/history` from
 `services/history/`, with the chosen backend environment configured.
 History's default local UI directory is `../ui/public`; deployed History
-containers use `HISTORY_SERVE_UI=false` and the separate Nginx VM.
+containers use `HISTORY_SERVE_UI=false` and a separate Nginx.
